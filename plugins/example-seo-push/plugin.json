@@ -1,0 +1,13 @@
+{
+  "id": "example-seo-push",
+  "name": "示例插件：播放前日志与 SEO 推送",
+  "version": "1.0.0",
+  "runtime": "goja_js",
+  "entry": "main.js",
+  "hooks": ["play.before_resolve", "video.after_publish"],
+  "permissions": {
+    "http_allowlist": ["api.indexnow.org"],
+    "kv_storage": true,
+    "max_exec_ms": 1500
+  }
+}
