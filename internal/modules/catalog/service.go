@@ -43,6 +43,7 @@ type HomeView struct {
 }
 
 type VideoQuery struct {
+	CategoryID   int64
 	CategorySlug string
 	Genre        string
 	Region       string
@@ -151,7 +152,9 @@ func (s *Service) ListVideos(ctx context.Context, q VideoQuery) (*VideoListResul
 	tx := s.db.WithContext(ctx).Model(&domain.Video{}).
 		Where("videos.status = ?", domain.VideoStatusPublished)
 
-	if q.CategorySlug != "" {
+	if q.CategoryID > 0 {
+		tx = tx.Where("videos.category_id = ?", q.CategoryID)
+	} else if q.CategorySlug != "" {
 		var cat domain.Category
 		if err := s.db.WithContext(ctx).Where("slug = ?", q.CategorySlug).First(&cat).Error; err == nil {
 			tx = tx.Where("videos.category_id = ?", cat.ID)
@@ -185,11 +188,13 @@ func (s *Service) ListVideos(ctx context.Context, q VideoQuery) (*VideoListResul
 				PageSize:   q.PageSize,
 			}); err == nil && hits != nil {
 				if len(hits.IDs) == 0 {
+					s.RecordSearchKeyword(ctx, kw, 0)
 					return &VideoListResult{
-						Items: []domain.Video{},
+						Items:      []domain.Video{},
 						Pagination: Pagination{Page: q.Page, PageSize: q.PageSize, Total: 0, TotalPages: 0},
 					}, nil
 				}
+				s.RecordSearchKeyword(ctx, kw, hits.Total)
 				var items []domain.Video
 				_ = s.db.WithContext(ctx).Preload("Category").Where("id IN ?", hits.IDs).Find(&items).Error
 				totalPages := (hits.Total + int64(q.PageSize) - 1) / int64(q.PageSize)
@@ -223,6 +228,10 @@ func (s *Service) ListVideos(ctx context.Context, q VideoQuery) (*VideoListResul
 		Limit(q.PageSize).
 		Find(&items).Error; err != nil {
 		return nil, err
+	}
+
+	if kw := strings.TrimSpace(q.Keyword); kw != "" {
+		s.RecordSearchKeyword(ctx, kw, total)
 	}
 
 	totalPages := (total + int64(q.PageSize) - 1) / int64(q.PageSize)

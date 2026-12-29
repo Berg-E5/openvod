@@ -178,6 +178,8 @@ type UpdateVideoInput struct {
 	Remarks         string             `json:"remarks"`
 	IsCompleted     bool               `json:"is_completed"`
 	Rating          float64            `json:"rating"`
+	ScheduleWeekday int16              `json:"schedule_weekday"`
+	TVODPriceCents  int                `json:"tvod_price_cents"`
 	Status          int16              `json:"status"`
 	IsFeatured      bool               `json:"is_featured"`
 	LockManualEdits bool               `json:"lock_manual_edits"`
@@ -239,6 +241,12 @@ func (s *Service) UpdateVideo(ctx context.Context, id int64, in UpdateVideoInput
 	existing.Remarks = in.Remarks
 	existing.IsCompleted = in.IsCompleted
 	existing.Rating = in.Rating
+	if in.ScheduleWeekday >= 0 && in.ScheduleWeekday <= 7 {
+		existing.ScheduleWeekday = in.ScheduleWeekday
+	}
+	if in.TVODPriceCents >= 0 {
+		existing.TVODPriceCents = in.TVODPriceCents
+	}
 	existing.Status = in.Status
 	existing.IsFeatured = in.IsFeatured
 
