@@ -24,6 +24,8 @@
       {% endif %}
     </div>
 
+    <div id="play-tip-banner" class="hidden" style="margin:8px 0 10px;padding:9px 14px;border-radius:10px;background:rgba(229,9,20,0.12);border:1px solid rgba(229,9,20,0.32);color:#fecdd3;font-size:13px"></div>
+
     <div class="player-stage">
       <div id="openvod-player" class="player-box"></div>
       <button id="skip-intro-btn" type="button" class="skip-intro hidden">跳过片头 →</button>
@@ -134,6 +136,15 @@
     gate.classList.add('hidden');
     const manifest = json.data;
     const pb = manifest.playback;
+    const tipBanner = document.getElementById('play-tip-banner');
+    if (tipBanner) {
+      if (pb.play_tip) {
+        tipBanner.textContent = '播放提示：' + pb.play_tip;
+        tipBanner.classList.remove('hidden');
+      } else {
+        tipBanner.classList.add('hidden');
+      }
+    }
     if (pb.ad_free) {
       document.querySelectorAll('.ad-slot').forEach((el) => el.classList.add('hidden'));
     }

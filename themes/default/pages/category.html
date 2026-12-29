@@ -22,6 +22,20 @@
 
     {% if not keyword %}
     <div class="filter-box">
+      {% if child_cats %}
+      <div class="filter-row">
+        <span class="filter-label">子分类</span>
+        <div class="filter-chips">
+          {% if parent_category %}
+          <a class="chip {% if current_category and current_category.ID == parent_category.ID %}active{% endif %}" href="/category/{{ parent_category.Slug }}">全部{{ parent_category.Name }}</a>
+          {% endif %}
+          {% for child in child_cats %}
+            <a class="chip {% if current_category and current_category.ID == child.ID %}active{% endif %}" href="/category/{{ child.Slug }}">{{ child.Name }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
       {% if filter_genres %}
       <div class="filter-row">
         <span class="filter-label">类型</span>
@@ -90,22 +104,11 @@
     {% if result.Pagination.TotalPages > 1 %}
     <div class="pagination">
       {% if prev_page > 0 %}
-        <a class="page-btn" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort={{ query_sort }}&page={{ prev_page }}">← 上一页</a>
+        <a class="page-btn" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ query_letter }}&sort={{ query_sort }}&page={{ prev_page }}">← 上一页</a>
       {% endif %}
       <span class="page-info">第 {{ result.Pagination.Page }} / {{ result.Pagination.TotalPages }} 页</span>
       {% if next_page > 0 %}
-        <a class="page-btn" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort={{ query_sort }}&page={{ next_page }}">下一页 →</a>
-      {% endif %}
-      {% if letters %}
-      <div class="filter-row">
-        <span class="filter-label">字母</span>
-        <div class="filter-chips">
-          <a class="chip {% if not query_letter %}active{% endif %}" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort={{ query_sort }}">全部</a>
-          {% for lt in letters %}
-            <a class="chip {% if query_letter == lt %}active{% endif %}" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ lt }}&sort={{ query_sort }}">{{ lt }}</a>
-          {% endfor %}
-        </div>
-      </div>
+        <a class="page-btn" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ query_letter }}&sort={{ query_sort }}&page={{ next_page }}">下一页 →</a>
       {% endif %}
     </div>
     {% endif %}

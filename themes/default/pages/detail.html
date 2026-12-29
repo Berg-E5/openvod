@@ -212,9 +212,16 @@
       method: 'POST', headers,
       body: JSON.stringify({ video_id: videoId, author_name, rating, content })
     });
-    if (res.ok) {
+    const j = await res.json().catch(() => null);
+    if (res.ok && j && j.code === 0) {
       document.getElementById('cmt-content').value = '';
-      loadComments();
+      if (j.data && j.data.status === 0) {
+        alert('评论已提交，等待管理员审核通过后展示！');
+      } else {
+        loadComments();
+      }
+    } else {
+      alert((j && j.message) || '发表评论失败');
     }
   });
 

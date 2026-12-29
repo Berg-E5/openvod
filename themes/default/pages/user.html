@@ -120,21 +120,32 @@
       badge.textContent = u.group?.name || (vipActive ? 'VIP 会员' : '普通会员');
       badge.className = vipActive ? 'vip-pill active' : 'vip-pill';
 
-      const upgGroups = groups.filter((g) => g.upgrade_points > 0 && g.is_enabled);
+      const upgGroups = groups.filter((g) => g.is_enabled && (g.points_day > 0 || g.points_week > 0 || g.points_month > 0 || g.points_year > 0 || g.upgrade_points > 0));
       const mgEl = document.getElementById('member-groups-list');
-      mgEl.innerHTML = upgGroups.map((g) => `
-        <button type="button" class="plan-card" data-upg-id="${g.id}">
-          <strong>${g.name} (${g.valid_days}天)</strong>
-          <span>${g.upgrade_points} 积分兑换</span>
-          <small class="meta">${g.ad_free ? '免广告 · ' : ''}点播 ${g.discount_pct}%</small>
-        </button>
-      `).join('');
+      mgEl.innerHTML = upgGroups.map((g) => {
+        const cycles = [];
+        if (g.points_day > 0) cycles.push({ key: 'day', label: '包天(1天)', pts: g.points_day });
+        if (g.points_week > 0) cycles.push({ key: 'week', label: '包周(7天)', pts: g.points_week });
+        if (g.points_month > 0) cycles.push({ key: 'month', label: '包月(30天)', pts: g.points_month });
+        else if (g.upgrade_points > 0) cycles.push({ key: 'month', label: `${g.valid_days || 30}天`, pts: g.upgrade_points });
+        if (g.points_year > 0) cycles.push({ key: 'year', label: '包年(365天)', pts: g.points_year });
+        return `
+          <div class="plan-card" style="cursor:default;text-align:left;min-width:240px">
+            <strong>${g.name}</strong>
+            <small class="meta" style="display:block;margin:4px 0 8px">${g.ad_free ? '免广告 · ' : ''}点播 ${g.discount_pct}%</small>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              ${cycles.map((cy) => `<button type="button" class="ghost-btn sm-btn" data-upg-id="${g.id}" data-cycle="${cy.key}">${cy.label} · ${cy.pts}分</button>`).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
       mgEl.querySelectorAll('[data-upg-id]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const gid = Number(btn.dataset.upgId);
+          const cycle = btn.dataset.cycle || 'month';
           const r = await fetch('/api/v1/me/upgrade-group', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
-            body: JSON.stringify({ group_id: gid })
+            body: JSON.stringify({ group_id: gid, cycle })
           });
           const j = await r.json();
           if (r.ok && j.code === 0) {
