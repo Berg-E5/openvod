@@ -79,11 +79,76 @@ export interface DashboardStats {
 export interface CategoryItem {
   id: number;
   parent_id: number;
+  model_type?: string;
   name: string;
   slug: string;
+  cover_url?: string;
+  jump_url?: string;
+  tpl_list?: string;
+  tpl_detail?: string;
+  tpl_play?: string;
   sort_order: number;
   is_visible: boolean;
+  seo_title?: string;
+  seo_keywords?: string;
+  seo_description?: string;
   filter_schema?: Record<string, unknown>;
+}
+
+export interface CategoryTreeNode extends CategoryItem {
+  item_count: number;
+  children: CategoryTreeNode[];
+}
+
+export interface CategoryInlinePatch {
+  id: number;
+  sort_order: number;
+  name: string;
+  slug: string;
+  is_visible: boolean;
+  tpl_list: string;
+  tpl_detail: string;
+  tpl_play: string;
+}
+
+export interface AdminMemberItem {
+  id: number;
+  username: string;
+  email: string;
+  nickname: string;
+  role: string;
+  group_id: number;
+  group_name: string;
+  vip_level: number;
+  vip_expire_at?: string | null;
+  points: number;
+  invite_code: string;
+  referral_count: number;
+  status: number;
+  last_login_ip?: string;
+  last_login_at?: string | null;
+  created_at: string;
+}
+
+export interface GovernanceConfig {
+  comment_enabled: boolean;
+  comment_audit: boolean;
+  comment_require_login: boolean;
+  gbook_enabled: boolean;
+  gbook_audit: boolean;
+  gbook_require_login: boolean;
+  allow_register: boolean;
+  maintenance_mode: boolean;
+  maintenance_notice: string;
+  sensitive_words: string[];
+}
+
+export interface TestCollectResult {
+  ok: boolean;
+  protocol: string;
+  latency_ms: number;
+  category_count: number;
+  message: string;
 }
 
 export interface VideoItem {
@@ -234,6 +299,7 @@ export interface CollectSourceItem {
   rate_limit_qps: number;
   cron_expr: string;
   is_enabled: boolean;
+  sync_policy?: Record<string, unknown>;
   last_synced_at?: string;
   last_cursor?: string;
 }
@@ -338,12 +404,17 @@ export interface MemberGroupItem {
   name: string;
   level: number;
   upgrade_points: number;
+  points_day: number;
+  points_week: number;
+  points_month: number;
+  points_year: number;
   valid_days: number;
   can_watch_vip: boolean;
   can_download: boolean;
   ad_free: boolean;
   trysee_sec: number;
   discount_pct: number;
+  category_popedom?: Record<string, unknown>;
   is_enabled: boolean;
 }
 
@@ -465,6 +536,7 @@ export interface CommentItem {
   author_name: string;
   content: string;
   rating: number;
+  status: number;
   created_at: string;
 }
 
@@ -553,10 +625,20 @@ export const adminApi = {
   // Dashboard
   getDashboard: () => apiFetch<DashboardStats>('/admin/dashboard'),
 
-  // Categories
+  // Categories (V1.4 MacCMS-Grade Tree, Edit, Inline Batch Save, Transfer Data, Status Toggle)
   listCategories: () => apiFetch<{ items: CategoryItem[] }>('/admin/categories'),
+  listCategoryTree: (modelType = '') =>
+    apiFetch<{ items: CategoryTreeNode[] }>(`/admin/categories/tree${modelType ? '?model_type=' + encodeURIComponent(modelType) : ''}`),
   createCategory: (payload: Partial<CategoryItem>) =>
     apiFetch<CategoryItem>('/admin/categories', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCategory: (id: number, payload: Partial<CategoryItem>) =>
+    apiFetch<CategoryItem>(`/admin/categories/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  batchUpdateCategories: (items: CategoryInlinePatch[]) =>
+    apiFetch<{ updated: number }>('/admin/categories/batch', { method: 'PUT', body: JSON.stringify({ items }) }),
+  transferCategoryData: (from_ids: number[], target_id: number) =>
+    apiFetch<{ moved_videos: number }>('/admin/categories/transfer', { method: 'POST', body: JSON.stringify({ from_ids, target_id }) }),
+  setCategoriesStatus: (ids: number[], is_visible: boolean) =>
+    apiFetch<{ affected: number }>('/admin/categories/status', { method: 'PUT', body: JSON.stringify({ ids, is_visible }) }),
   deleteCategory: (id: number) => apiFetch<{ deleted: number }>(`/admin/categories/${id}`, { method: 'DELETE' }),
 
   // Videos & Episodes
@@ -585,12 +667,18 @@ export const adminApi = {
   listPlaySources: () => apiFetch<{ items: PlaySourceItem[] }>('/admin/play-sources'),
   createPlaySource: (payload: Partial<PlaySourceItem>) =>
     apiFetch<PlaySourceItem>('/admin/play-sources', { method: 'POST', body: JSON.stringify(payload) }),
+  updatePlaySource: (id: number, payload: Partial<PlaySourceItem>) =>
+    apiFetch<PlaySourceItem>(`/admin/play-sources/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deletePlaySource: (id: number) => apiFetch<{ deleted: number }>(`/admin/play-sources/${id}`, { method: 'DELETE' }),
 
   // MacCMS Collector
   listCollectSources: () => apiFetch<{ items: CollectSourceItem[] }>('/admin/collect/sources'),
   createCollectSource: (payload: Partial<CollectSourceItem>) =>
     apiFetch<CollectSourceItem>('/admin/collect/sources', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCollectSource: (id: number, payload: Partial<CollectSourceItem>) =>
+    apiFetch<CollectSourceItem>(`/admin/collect/sources/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  testCollectSource: (api_url: string, attach_param = '') =>
+    apiFetch<TestCollectResult>('/admin/collect/test', { method: 'POST', body: JSON.stringify({ api_url, attach_param }) }),
   deleteCollectSource: (id: number) =>
     apiFetch<{ deleted: number }>(`/admin/collect/sources/${id}`, { method: 'DELETE' }),
   fetchRemoteCategories: (id: number) =>
@@ -665,9 +753,28 @@ export const adminApi = {
   updatePluginConfig: (id: string, cfg: Record<string, unknown>) =>
     apiFetch<{ saved: boolean }>(`/admin/plugins/${id}/config`, { method: 'PUT', body: JSON.stringify(cfg) }),
 
-  // Phase 3: Comments
+  // Phase 3 & V1.4: Comments Approval & UGC Governance
   listComments: () => apiFetch<{ items: CommentItem[] }>('/admin/comments'),
+  approveComment: (id: number) => apiFetch<{ approved: number }>(`/admin/comments/${id}/approve`, { method: 'POST' }),
   deleteComment: (id: number) => apiFetch<{ deleted: number }>(`/admin/comments/${id}`, { method: 'DELETE' }),
+  getGovernance: () => apiFetch<GovernanceConfig>('/admin/governance'),
+  saveGovernance: (cfg: GovernanceConfig) =>
+    apiFetch<GovernanceConfig>('/admin/governance', { method: 'PUT', body: JSON.stringify(cfg) }),
+
+  // V1.4: Admin Member Management (MacCMS user/index + user/info)
+  listUsers: (q = '', groupId = 0, status = '', page = 1) => {
+    const params = new URLSearchParams({ q, page: String(page), page_size: '20' });
+    if (groupId > 0) params.set('group_id', String(groupId));
+    if (status !== '') params.set('status', status);
+    return apiFetch<{ items: AdminMemberItem[]; page: number; page_size: number; total: number; total_pages: number }>(
+      `/admin/users?${params.toString()}`,
+    );
+  },
+  updateUser: (id: number, payload: Record<string, unknown>) =>
+    apiFetch<AdminMemberItem>(`/admin/users/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  setUserStatus: (id: number, status: number) =>
+    apiFetch<{ id: number; status: number }>(`/admin/users/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  deleteUser: (id: number) => apiFetch<{ deleted: number }>(`/admin/users/${id}`, { method: 'DELETE' }),
 
   // V1.0 GA: Subtitles, Redeem Cards, Ad Slots, 2FA, Audit Logs
   uploadSubtitle: (episodeId: number, file: File, lang = 'zh-CN', label = '简体中文') => {

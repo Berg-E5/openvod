@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import {
   adminApi,
   getToken,
   setToken,
   type ActorProfileItem,
   type AdSlotItem,
+  type AdminMemberItem,
   type AdminUser,
   type ArticleItem,
   type AuditLogItem,
+  type CategoryInlinePatch,
   type CategoryItem,
+  type CategoryTreeNode,
   type CollectLogItem,
   type CollectMappingItem,
   type CollectRules,
@@ -19,6 +22,7 @@ import {
   type DuplicateGroupItem,
   type EpisodeItem,
   type FriendLinkItem,
+  type GovernanceConfig,
   type GuestbookItem,
   type HealthLogItem,
   type HealthReport,
@@ -47,7 +51,7 @@ import {
   type VideoReportItem,
 } from './api/client';
 
-type TabKey = 'dashboard' | 'videos' | 'duplicates' | 'media' | 'categories' | 'topics' | 'actors' | 'articles' | 'collector' | 'sources' | 'store' | 'groups' | 'orders' | 'cards' | 'ads' | 'feedback' | 'seo_ops' | 'operations' | 'insights' | 'themes' | 'plugins' | 'comments' | 'security';
+type TabKey = 'dashboard' | 'videos' | 'duplicates' | 'media' | 'categories' | 'topics' | 'actors' | 'articles' | 'collector' | 'sources' | 'store' | 'users' | 'groups' | 'orders' | 'cards' | 'ads' | 'feedback' | 'seo_ops' | 'operations' | 'insights' | 'themes' | 'plugins' | 'comments' | 'security';
 
 const setupStatus = ref<SetupStatus>({ installed: true, site_name: 'OpenVOD', admin_path: '/panel-openvod', db_driver: 'sqlite' });
 const currentUser = ref<AdminUser | null>(null);
@@ -170,6 +174,127 @@ const seoTemplates = reactive<SEOTemplates>({
   play_title: '', play_keywords: '', play_description: '',
   news_title: '', actor_title: '',
 });
+
+// V1.4 MacCMS-Grade State: 2-Level Category Tree, Full Category Editor, Transfer Data, Admin Users, Popedom Matrix, PlaySource/CollectSource Edit Modals & UGC Governance
+const categoryTree = ref<CategoryTreeNode[]>([]);
+const catModelFilter = ref('');
+const selectedCatIds = ref<number[]>([]);
+const showCatTransferModal = ref(false);
+const transferTargetCatId = ref(0);
+const editingCategory = ref<CategoryItem | null>(null);
+const catDetailForm = reactive({
+  id: 0,
+  parent_id: 0,
+  model_type: 'video',
+  name: '',
+  slug: '',
+  cover_url: '',
+  jump_url: '',
+  tpl_list: '',
+  tpl_detail: '',
+  tpl_play: '',
+  sort_order: 10,
+  is_visible: true,
+  seo_title: '',
+  seo_keywords: '',
+  seo_description: '',
+  ext_genres: '',
+  ext_regions: '',
+  ext_languages: '',
+  ext_years: '',
+  ext_states: '',
+  ext_versions: '',
+});
+
+interface FlatCatRow {
+  node: CategoryTreeNode;
+  isChild: boolean;
+}
+const flatCategoryRows = computed<FlatCatRow[]>(() => {
+  const rows: FlatCatRow[] = [];
+  for (const root of categoryTree.value) {
+    rows.push({ node: root, isChild: false });
+    for (const child of root.children ?? []) {
+      rows.push({ node: child, isChild: true });
+    }
+  }
+  return rows;
+});
+const topLevelCategories = computed(() => categories.value.filter((c) => !c.parent_id));
+
+// Admin Users Management
+const adminUsers = ref<AdminMemberItem[]>([]);
+const userSearch = ref('');
+const userFilterGroup = ref(0);
+const userFilterStatus = ref('');
+const userPage = ref(1);
+const userTotal = ref(0);
+const userTotalPages = ref(1);
+const editingMember = ref<AdminMemberItem | null>(null);
+const memberForm = reactive({
+  id: 0,
+  username: '',
+  nickname: '',
+  email: '',
+  group_id: 0,
+  points: 0,
+  vip_expire_at: '',
+  status: 1,
+  new_password: '',
+});
+
+// MemberGroup Category Popedom Matrix Modal
+const popedomGroup = ref<MemberGroupItem | null>(null);
+const popedomDraft = reactive<Record<string, Record<string, boolean>>>({});
+
+// PlaySource Edit Modal
+const editingPlaySource = ref<PlaySourceItem | null>(null);
+const psEditForm = reactive({
+  id: 0,
+  code: '',
+  name: '',
+  source_type: 'external_m3u8',
+  sort_order: 0,
+  is_enabled: true,
+  remarks: '',
+  primary_parser: '',
+  fallback_parsers_text: '',
+  tip: '',
+  enable_ad_filter: false,
+});
+
+// CollectSource Edit Modal + Live Connectivity Test
+const editingCollectSource = ref<CollectSourceItem | null>(null);
+const csEditForm = reactive({
+  id: 0,
+  name: '',
+  api_url: '',
+  protocol: 'maccms_json',
+  rate_limit_qps: 5,
+  cron_expr: '@hourly',
+  is_enabled: true,
+  attach_param: '',
+  data_opt: 0,
+  filter_from: '',
+  filter_year: '',
+  sync_pic_opt: 'default',
+});
+const csTestResult = ref('');
+
+// UGC Governance & Site Maintenance Config
+const governanceForm = reactive<GovernanceConfig>({
+  comment_enabled: true,
+  comment_audit: false,
+  comment_require_login: false,
+  gbook_enabled: true,
+  gbook_audit: false,
+  gbook_require_login: false,
+  allow_register: true,
+  maintenance_mode: false,
+  maintenance_notice: '系统正在例行维护升级，请稍后访问。',
+  sensitive_words: [],
+});
+const sensitiveWordsText = ref('');
 
 // Upload state (Phase 2)
 const uploadOpts = reactive({
@@ -335,9 +460,10 @@ async function connectTranscodeSSE() {
 
 async function refreshAll() {
   try {
-    const [d, c, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa, cr, arts, reps, gbs, fls, pop, mgs, pls, acts, seoT] = await Promise.all([
+    const [d, c, cTree, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa, cr, arts, reps, gbs, fls, pop, mgs, pls, acts, seoT, usrs, gov] = await Promise.all([
       adminApi.getDashboard(),
       adminApi.listCategories(),
+      adminApi.listCategoryTree(catModelFilter.value),
       adminApi.listVideos(videoSearch.value, videoPage.value, videoFilterCat.value, videoFilterStatus.value),
       adminApi.listPlaySources(),
       adminApi.listCollectSources(),
@@ -365,9 +491,12 @@ async function refreshAll() {
       adminApi.listPointLogs(),
       adminApi.listActors(),
       adminApi.getSEOTemplates(),
+      adminApi.listUsers(userSearch.value, userFilterGroup.value, userFilterStatus.value, userPage.value),
+      adminApi.getGovernance(),
     ]);
     stats.value = d;
     categories.value = c.items ?? [];
+    categoryTree.value = cTree.items ?? [];
     videos.value = v.items ?? [];
     videoTotal.value = v.pagination?.total ?? videos.value.length;
     videoTotalPages.value = Math.max(1, v.pagination?.total_pages ?? 1);
@@ -409,8 +538,446 @@ async function refreshAll() {
     pointLogs.value = pls.items ?? [];
     actorProfiles.value = acts.items ?? [];
     Object.assign(seoTemplates, seoT);
+    adminUsers.value = usrs.items ?? [];
+    userTotal.value = usrs.total ?? adminUsers.value.length;
+    userTotalPages.value = Math.max(1, usrs.total_pages ?? 1);
+    Object.assign(governanceForm, gov);
+    sensitiveWordsText.value = (gov.sensitive_words ?? []).join(', ');
     if (!batchCategoryId.value && categories.value.length) batchCategoryId.value = categories.value[0].id;
     if (!browseTargetCat.value && categories.value.length) browseTargetCat.value = categories.value[0].id;
+    if (!transferTargetCatId.value && categories.value.length) transferTargetCatId.value = categories.value[0].id;
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// --- V1.4 MacCMS-Grade Actions: Category Tree, Transfer, Users, Popedom Matrix, Play/Collect Modals & UGC Governance ---
+function arrToCSV(val: unknown): string {
+  if (Array.isArray(val)) return val.map((x) => String(x)).join(',');
+  if (typeof val === 'string') return val;
+  return '';
+}
+
+function csvToArr(s: string): string[] {
+  return s.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
+}
+
+function openCreateCategory(parentId = 0) {
+  editingCategory.value = { id: 0 } as CategoryItem;
+  Object.assign(catDetailForm, {
+    id: 0,
+    parent_id: parentId,
+    model_type: catModelFilter.value || 'video',
+    name: '',
+    slug: '',
+    cover_url: '',
+    jump_url: '',
+    tpl_list: '',
+    tpl_detail: '',
+    tpl_play: '',
+    sort_order: 10,
+    is_visible: true,
+    seo_title: '',
+    seo_keywords: '',
+    seo_description: '',
+    ext_genres: '',
+    ext_regions: '',
+    ext_languages: '',
+    ext_years: '',
+    ext_states: '',
+    ext_versions: '',
+  });
+}
+
+function openEditCategory(c: CategoryItem) {
+  editingCategory.value = c;
+  const fs = (c.filter_schema ?? {}) as Record<string, unknown>;
+  Object.assign(catDetailForm, {
+    id: c.id,
+    parent_id: c.parent_id ?? 0,
+    model_type: c.model_type || 'video',
+    name: c.name,
+    slug: c.slug,
+    cover_url: c.cover_url ?? '',
+    jump_url: c.jump_url ?? '',
+    tpl_list: c.tpl_list ?? '',
+    tpl_detail: c.tpl_detail ?? '',
+    tpl_play: c.tpl_play ?? '',
+    sort_order: c.sort_order ?? 0,
+    is_visible: c.is_visible ?? true,
+    seo_title: c.seo_title ?? '',
+    seo_keywords: c.seo_keywords ?? '',
+    seo_description: c.seo_description ?? '',
+    ext_genres: arrToCSV(fs.genres),
+    ext_regions: arrToCSV(fs.regions),
+    ext_languages: arrToCSV(fs.languages),
+    ext_years: arrToCSV(fs.years),
+    ext_states: arrToCSV(fs.states),
+    ext_versions: arrToCSV(fs.versions),
+  });
+}
+
+async function saveCategoryDetail() {
+  try {
+    const filter_schema: Record<string, unknown> = {};
+    if (catDetailForm.ext_genres.trim()) filter_schema.genres = csvToArr(catDetailForm.ext_genres);
+    if (catDetailForm.ext_regions.trim()) filter_schema.regions = csvToArr(catDetailForm.ext_regions);
+    if (catDetailForm.ext_languages.trim()) filter_schema.languages = csvToArr(catDetailForm.ext_languages);
+    if (catDetailForm.ext_years.trim()) filter_schema.years = csvToArr(catDetailForm.ext_years);
+    if (catDetailForm.ext_states.trim()) filter_schema.states = csvToArr(catDetailForm.ext_states);
+    if (catDetailForm.ext_versions.trim()) filter_schema.versions = csvToArr(catDetailForm.ext_versions);
+
+    const payload: Partial<CategoryItem> = {
+      parent_id: catDetailForm.parent_id,
+      model_type: catDetailForm.model_type,
+      name: catDetailForm.name.trim(),
+      slug: catDetailForm.slug.trim(),
+      cover_url: catDetailForm.cover_url.trim(),
+      jump_url: catDetailForm.jump_url.trim(),
+      tpl_list: catDetailForm.tpl_list.trim(),
+      tpl_detail: catDetailForm.tpl_detail.trim(),
+      tpl_play: catDetailForm.tpl_play.trim(),
+      sort_order: catDetailForm.sort_order,
+      is_visible: catDetailForm.is_visible,
+      seo_title: catDetailForm.seo_title.trim(),
+      seo_keywords: catDetailForm.seo_keywords.trim(),
+      seo_description: catDetailForm.seo_description.trim(),
+      filter_schema,
+    };
+    if (catDetailForm.id === 0) {
+      await adminApi.createCategory(payload);
+      flash(`分类「${payload.name}」已创建`);
+    } else {
+      await adminApi.updateCategory(catDetailForm.id, payload);
+      flash(`分类「${payload.name}」已更新保存`);
+    }
+    editingCategory.value = null;
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveCategoryInlineBatch() {
+  const patches: CategoryInlinePatch[] = flatCategoryRows.value.map(({ node }) => ({
+    id: node.id,
+    sort_order: Number(node.sort_order) || 0,
+    name: node.name,
+    slug: node.slug,
+    is_visible: node.is_visible,
+    tpl_list: node.tpl_list ?? '',
+    tpl_detail: node.tpl_detail ?? '',
+    tpl_play: node.tpl_play ?? '',
+  }));
+  if (!patches.length) return;
+  try {
+    const res = await adminApi.batchUpdateCategories(patches);
+    flash(`已批量保存 ${res.updated} 个分类的行内排序、名称、Slug 与模板配置！`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function toggleSingleCategoryStatus(node: CategoryTreeNode) {
+  try {
+    await adminApi.setCategoriesStatus([node.id], !node.is_visible);
+    node.is_visible = !node.is_visible;
+    flash(`分类「${node.name}」已${node.is_visible ? '启用' : '停用'}`);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function batchToggleCategoryStatus(visible: boolean) {
+  if (!selectedCatIds.value.length) {
+    fail('请先勾选至少一个分类');
+    return;
+  }
+  try {
+    const res = await adminApi.setCategoriesStatus(selectedCatIds.value, visible);
+    selectedCatIds.value = [];
+    flash(`已批量${visible ? '启用' : '停用'} ${res.affected} 个分类`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+function toggleSelectAllCats(e: Event) {
+  const checked = (e.target as HTMLInputElement).checked;
+  selectedCatIds.value = checked ? flatCategoryRows.value.map((r) => r.node.id) : [];
+}
+
+async function confirmTransferCategoryData() {
+  if (!selectedCatIds.value.length || !transferTargetCatId.value) {
+    fail('请选择来源分类与目标分类');
+    return;
+  }
+  try {
+    const res = await adminApi.transferCategoryData(selectedCatIds.value, transferTargetCatId.value);
+    showCatTransferModal.value = false;
+    selectedCatIds.value = [];
+    flash(`数据转移成功！共迁移 ${res.moved_videos} 部影片至目标分类`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function changeUserPage(nextPage: number) {
+  userPage.value = Math.max(1, Math.min(userTotalPages.value, nextPage));
+  await refreshAll();
+}
+
+function openEditMember(u: AdminMemberItem) {
+  editingMember.value = u;
+  Object.assign(memberForm, {
+    id: u.id,
+    username: u.username,
+    nickname: u.nickname,
+    email: u.email,
+    group_id: u.group_id,
+    points: u.points,
+    vip_expire_at: u.vip_expire_at ? u.vip_expire_at.slice(0, 16) : '',
+    status: u.status,
+    new_password: '',
+  });
+}
+
+function addDaysToMemberVIP(days: number) {
+  const base = memberForm.vip_expire_at ? new Date(memberForm.vip_expire_at) : new Date();
+  const start = isNaN(base.getTime()) || base.getTime() < Date.now() ? new Date() : base;
+  const target = new Date(start.getTime() + days * 86400 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  memberForm.vip_expire_at = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+}
+
+async function saveMemberDetail() {
+  try {
+    await adminApi.updateUser(memberForm.id, {
+      nickname: memberForm.nickname,
+      email: memberForm.email,
+      group_id: memberForm.group_id,
+      points: memberForm.points,
+      vip_expire_at: memberForm.vip_expire_at,
+      status: memberForm.status,
+      new_password: memberForm.new_password,
+    });
+    editingMember.value = null;
+    flash('会员信息已更新（积分变更已自动写入积分账本）');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function toggleMemberStatus(u: AdminMemberItem) {
+  const next = u.status === 1 ? 0 : 1;
+  try {
+    await adminApi.setUserStatus(u.id, next);
+    u.status = next;
+    flash(`会员 ${u.username} 已${next === 1 ? '解封启用' : '封禁停用'}`);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function removeMember(u: AdminMemberItem) {
+  if (!confirm(`确认永久删除会员「${u.username}」？`)) return;
+  try {
+    await adminApi.deleteUser(u.id);
+    flash(`会员 ${u.username} 已删除`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+const POPEDOM_PERMS = [
+  { key: 'list', label: '列表页' },
+  { key: 'detail', label: '内容页' },
+  { key: 'play', label: '播放页' },
+  { key: 'down', label: '下载页' },
+  { key: 'trysee', label: '允许试看' },
+];
+
+function openPopedomModal(g: MemberGroupItem) {
+  popedomGroup.value = g;
+  Object.keys(popedomDraft).forEach((k) => delete popedomDraft[k]);
+  const existing = (g.category_popedom ?? {}) as Record<string, Record<string, boolean>>;
+  for (const row of flatCategoryRows.value) {
+    const cid = String(row.node.id);
+    const cur = existing[cid] ?? {};
+    popedomDraft[cid] = {
+      list: cur.list ?? true,
+      detail: cur.detail ?? true,
+      play: cur.play ?? (g.can_watch_vip || g.level >= 1),
+      down: cur.down ?? g.can_download,
+      trysee: cur.trysee ?? (g.trysee_sec > 0),
+    };
+  }
+}
+
+function applyPopedomPreset(mode: 'all' | 'browse' | 'play' | 'clear') {
+  for (const cid of Object.keys(popedomDraft)) {
+    if (mode === 'all') popedomDraft[cid] = { list: true, detail: true, play: true, down: true, trysee: true };
+    else if (mode === 'browse') popedomDraft[cid] = { list: true, detail: true, play: false, down: false, trysee: true };
+    else if (mode === 'play') popedomDraft[cid] = { list: true, detail: true, play: true, down: false, trysee: true };
+    else popedomDraft[cid] = { list: false, detail: false, play: false, down: false, trysee: false };
+  }
+}
+
+async function savePopedomMatrix() {
+  if (!popedomGroup.value) return;
+  try {
+    const payload = { ...popedomGroup.value, category_popedom: JSON.parse(JSON.stringify(popedomDraft)) };
+    await adminApi.updateMemberGroup(popedomGroup.value.id, payload);
+    popedomGroup.value = null;
+    flash('会员组分分类权限矩阵已保存生效！');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+function openEditPlaySource(ps: PlaySourceItem) {
+  editingPlaySource.value = ps;
+  const cfg = (ps.parser_config ?? {}) as Record<string, unknown>;
+  const fallbacks = Array.isArray(cfg.fallback_parsers) ? cfg.fallback_parsers.map((x) => String(x)).join('\n') : '';
+  Object.assign(psEditForm, {
+    id: ps.id,
+    code: ps.code,
+    name: ps.name,
+    source_type: ps.source_type,
+    sort_order: ps.sort_order ?? 0,
+    is_enabled: ps.is_enabled,
+    remarks: ps.remarks ?? '',
+    primary_parser: String(cfg.primary_parser ?? ''),
+    fallback_parsers_text: fallbacks,
+    tip: String(cfg.tip ?? ''),
+    enable_ad_filter: Boolean(cfg.enable_ad_filter),
+  });
+}
+
+async function savePlaySourceEdit() {
+  try {
+    const fallbacks = psEditForm.fallback_parsers_text.split('\n').map((s) => s.trim()).filter(Boolean);
+    await adminApi.updatePlaySource(psEditForm.id, {
+      name: psEditForm.name.trim(),
+      source_type: psEditForm.source_type,
+      sort_order: psEditForm.sort_order,
+      is_enabled: psEditForm.is_enabled,
+      remarks: psEditForm.remarks.trim(),
+      parser_config: {
+        mode: psEditForm.source_type === 'parser_iframe' ? 'iframe' : 'direct_hls',
+        primary_parser: psEditForm.primary_parser.trim(),
+        fallback_parsers: fallbacks,
+        tip: psEditForm.tip.trim(),
+        enable_ad_filter: psEditForm.enable_ad_filter,
+      },
+    });
+    editingPlaySource.value = null;
+    flash('播放线路与解析器配置已更新');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function togglePlaySourceEnabled(ps: PlaySourceItem) {
+  try {
+    await adminApi.updatePlaySource(ps.id, { ...ps, is_enabled: !ps.is_enabled });
+    ps.is_enabled = !ps.is_enabled;
+    flash(`播放线路「${ps.name}」已${ps.is_enabled ? '启用' : '停用'}`);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+function openEditCollectSource(src: CollectSourceItem) {
+  editingCollectSource.value = src;
+  csTestResult.value = '';
+  const pol = (src.sync_policy ?? {}) as Record<string, unknown>;
+  Object.assign(csEditForm, {
+    id: src.id,
+    name: src.name,
+    api_url: src.api_url,
+    protocol: src.protocol || 'maccms_json',
+    rate_limit_qps: src.rate_limit_qps || 5,
+    cron_expr: src.cron_expr || '',
+    is_enabled: src.is_enabled,
+    attach_param: String(pol.attach_param ?? ''),
+    data_opt: Number(pol.data_opt ?? 0),
+    filter_from: String(pol.filter_from ?? ''),
+    filter_year: String(pol.filter_year ?? ''),
+    sync_pic_opt: String(pol.sync_pic_opt ?? 'default'),
+  });
+}
+
+async function runTestCollectConnectivity(apiUrl: string, attachParam = '', autoUpdateForm = false) {
+  if (!apiUrl.trim()) {
+    fail('请先填写采集接口 URL');
+    return;
+  }
+  csTestResult.value = '正在测试远端资源站连通性...';
+  try {
+    const res = await adminApi.testCollectSource(apiUrl.trim(), attachParam.trim());
+    csTestResult.value = res.message;
+    if (autoUpdateForm && res.protocol) {
+      csEditForm.protocol = res.protocol;
+    }
+    flash(res.message);
+  } catch (err) {
+    csTestResult.value = '';
+    fail(err);
+  }
+}
+
+async function saveCollectSourceEdit() {
+  try {
+    await adminApi.updateCollectSource(csEditForm.id, {
+      name: csEditForm.name.trim(),
+      api_url: csEditForm.api_url.trim(),
+      protocol: csEditForm.protocol,
+      rate_limit_qps: csEditForm.rate_limit_qps,
+      cron_expr: csEditForm.cron_expr.trim(),
+      is_enabled: csEditForm.is_enabled,
+      sync_policy: {
+        attach_param: csEditForm.attach_param.trim(),
+        data_opt: csEditForm.data_opt,
+        filter_from: csEditForm.filter_from.trim(),
+        filter_year: csEditForm.filter_year.trim(),
+        sync_pic_opt: csEditForm.sync_pic_opt,
+      },
+    });
+    editingCollectSource.value = null;
+    flash('采集源配置与独立入库过滤策略已保存');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function approveCommentItem(id: number) {
+  try {
+    await adminApi.approveComment(id);
+    flash('评论已审核通过并公开展示');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveGovernanceSettings() {
+  try {
+    const payload: GovernanceConfig = {
+      ...governanceForm,
+      sensitive_words: csvToArr(sensitiveWordsText.value),
+    };
+    await adminApi.saveGovernance(payload);
+    flash('UGC 审核、敏感词库与站点安全治理配置已保存生效！');
+    await refreshAll();
   } catch (err) {
     fail(err);
   }
@@ -1453,14 +2020,14 @@ onMounted(boot);
   <!-- 3. Main Admin Console -->
   <div v-else class="layout">
     <aside class="sidebar">
-      <div class="logo">OpenVOD <span>CMS v1.3</span></div>
+      <div class="logo">OpenVOD <span>CMS v1.4</span></div>
       <nav class="menu">
         <div class="menu-group">仪表盘</div>
         <button :class="{ active: activeTab === 'dashboard' }" @click="activeTab = 'dashboard'">概览看板</button>
 
         <div class="menu-group">内容片库</div>
         <button :class="{ active: activeTab === 'videos' }" @click="activeTab = 'videos'">影片与剧集</button>
-        <button :class="{ active: activeTab === 'categories' }" @click="activeTab = 'categories'">分类管理</button>
+        <button :class="{ active: activeTab === 'categories' }" @click="activeTab = 'categories'">分类管理（树形）</button>
         <button :class="{ active: activeTab === 'topics' }" @click="activeTab = 'topics'">专题影单</button>
         <button :class="{ active: activeTab === 'actors' }" @click="activeTab = 'actors'">明星档案库</button>
         <button :class="{ active: activeTab === 'articles' }" @click="activeTab = 'articles'">影视资讯</button>
@@ -1473,7 +2040,8 @@ onMounted(boot);
         <button :class="{ active: activeTab === 'insights' }" @click="activeTab = 'insights'">死链巡检与热搜</button>
 
         <div class="menu-group">商业与会员</div>
-        <button :class="{ active: activeTab === 'groups' }" @click="activeTab = 'groups'">会员组与积分</button>
+        <button :class="{ active: activeTab === 'users' }" @click="activeTab = 'users'">会员账号管理</button>
+        <button :class="{ active: activeTab === 'groups' }" @click="activeTab = 'groups'">会员组与权限矩阵</button>
         <button :class="{ active: activeTab === 'orders' }" @click="activeTab = 'orders'">在线订单与财务</button>
         <button :class="{ active: activeTab === 'cards' }" @click="activeTab = 'cards'">VIP 卡密</button>
         <button :class="{ active: activeTab === 'ads' }" @click="activeTab = 'ads'">广告位管理</button>
@@ -1693,22 +2261,74 @@ onMounted(boot);
         </table>
       </section>
 
-      <!-- Categories -->
+      <!-- V1.4: MacCMS-Grade 2-Level Category Tree, Inline Quick-Edit, Batch Save & Transfer Data -->
       <section v-else-if="activeTab === 'categories'">
-        <h1>分类管理</h1>
-        <form class="inline-form" @submit.prevent="addCategory">
-          <input v-model="catForm.name" placeholder="分类名称（如：纪录片）" required />
-          <input v-model="catForm.slug" placeholder="Slug（如：documentary）" required />
-          <input v-model.number="catForm.sort_order" type="number" placeholder="排序" style="max-width: 110px" />
-          <button class="btn primary" type="submit">+ 添加分类</button>
-        </form>
+        <div class="head-bar">
+          <h1>分类管理 <small style="font-size:13px;color:#94a3b8">(父子二级树 · 行内快编 · 数据转移 · 筛选词/SEO/独立模板)</small></h1>
+          <div class="actions">
+            <select v-model="catModelFilter" style="width:130px" @change="refreshAll()">
+              <option value="">全部模型</option>
+              <option value="video">视频模型</option>
+              <option value="article">资讯模型</option>
+              <option value="actor">明星模型</option>
+            </select>
+            <button class="btn primary" @click="openCreateCategory(0)">+ 添加顶级分类</button>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">
+          <div class="ops">
+            <button class="btn primary sm" @click="saveCategoryInlineBatch">保存全部行内修改</button>
+            <button class="btn ghost sm" :disabled="!selectedCatIds.length" @click="batchToggleCategoryStatus(true)">批量启用 ({{ selectedCatIds.length }})</button>
+            <button class="btn ghost sm" :disabled="!selectedCatIds.length" @click="batchToggleCategoryStatus(false)">批量停用</button>
+            <button class="btn ghost sm" :disabled="!selectedCatIds.length" @click="showCatTransferModal = true">转移分类数据</button>
+          </div>
+          <span class="muted" style="font-size:12px">提示：直接修改表格中排序/名称/Slug/模板后点击「保存全部行内修改」即可一键批量提交；点击「编辑」可配置筛选词、跳转 URL 与独立 SEO。</span>
+        </div>
+
         <table class="table">
-          <thead><tr><th>ID</th><th>名称</th><th>Slug</th><th>排序</th><th>操作</th></tr></thead>
-          <tbody>
-            <tr v-for="c in categories" :key="c.id">
-              <td>{{ c.id }}</td><td>{{ c.name }}</td><td><code>{{ c.slug }}</code></td><td>{{ c.sort_order }}</td>
-              <td><button class="btn danger sm" @click="removeCategory(c.id)">删除</button></td>
+          <thead>
+            <tr>
+              <th style="width:32px"><input type="checkbox" style="width:auto" :checked="flatCategoryRows.length > 0 && selectedCatIds.length === flatCategoryRows.length" @change="toggleSelectAllCats" /></th>
+              <th style="width:54px">ID</th>
+              <th style="width:76px">模型</th>
+              <th style="width:78px">排序</th>
+              <th style="min-width:210px">分类名称 & 数据量</th>
+              <th style="width:130px">英文 Slug</th>
+              <th style="width:72px">状态</th>
+              <th style="width:140px">列表模板</th>
+              <th style="width:140px">详情模板</th>
+              <th style="width:205px">操作</th>
             </tr>
+          </thead>
+          <tbody>
+            <tr v-for="{ node, isChild } in flatCategoryRows" :key="node.id" :class="{ 'tree-child-row': isChild }">
+              <td><input v-model="selectedCatIds" type="checkbox" :value="node.id" style="width:auto" /></td>
+              <td><code>#{{ node.id }}</code></td>
+              <td><span class="pill">{{ node.model_type === 'article' ? '资讯' : node.model_type === 'actor' ? '明星' : '视频' }}</span></td>
+              <td><input v-model.number="node.sort_order" type="number" class="cell-input" style="width:66px" /></td>
+              <td>
+                <div style="display:flex;align-items:center">
+                  <span v-if="isChild" class="tree-branch">├</span>
+                  <input v-model="node.name" class="cell-input" style="flex:1;min-width:100px" />
+                  <span class="count-badge" title="该分类（含子分类）影片数">{{ node.item_count }}</span>
+                </div>
+              </td>
+              <td><input v-model="node.slug" class="cell-input" /></td>
+              <td>
+                <button type="button" class="switch-pill" :class="node.is_visible ? 'on' : 'off'" @click="toggleSingleCategoryStatus(node)">
+                  {{ node.is_visible ? '启用' : '停用' }}
+                </button>
+              </td>
+              <td><input v-model="node.tpl_list" class="cell-input" placeholder="默认" /></td>
+              <td><input v-model="node.tpl_detail" class="cell-input" placeholder="默认" /></td>
+              <td class="ops">
+                <button class="btn primary sm" @click="openEditCategory(node)">编辑</button>
+                <button v-if="!isChild" class="btn ghost sm" @click="openCreateCategory(node.id)">+ 子分类</button>
+                <button class="btn danger sm" @click="removeCategory(node.id)">删除</button>
+              </td>
+            </tr>
+            <tr v-if="!flatCategoryRows.length"><td colspan="10" class="muted">暂无分类，请点击右上角添加</td></tr>
           </tbody>
         </table>
       </section>
@@ -1721,19 +2341,30 @@ onMounted(boot);
         </div>
         <form class="inline-form" @submit.prevent="addCollectSource">
           <input v-model="csForm.name" placeholder="资源站名称" required />
-          <input v-model="csForm.api_url" placeholder="MacCMS JSON API（如 https://example.com/api.php/provide/vod/）" required />
+          <input v-model="csForm.api_url" placeholder="MacCMS JSON/XML API（如 https://example.com/api.php/provide/vod/）" required />
           <input v-model="csForm.cron_expr" placeholder="定时如 @hourly / @every 30m" style="max-width: 180px" />
+          <button class="btn ghost" type="button" @click="runTestCollectConnectivity(csForm.api_url)">测试连通性</button>
           <button class="btn primary" type="submit">+ 新增采集源</button>
         </form>
+        <div v-if="csTestResult && !editingCollectSource" class="alert ok">{{ csTestResult }}</div>
         <table class="table" style="margin-bottom: 24px">
-          <thead><tr><th>ID</th><th>名称</th><th>接口地址</th><th>定时策略</th><th>操作</th></tr></thead>
+          <thead><tr><th>ID</th><th>名称 / 协议</th><th>接口地址</th><th>入库策略 / 定时</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="s in collectSources" :key="s.id">
               <td>{{ s.id }}</td>
-              <td><strong>{{ s.name }}</strong></td>
+              <td>
+                <strong>{{ s.name }}</strong>
+                <span class="pill" style="margin-left:5px">{{ s.protocol === 'maccms_xml' ? 'XML' : 'JSON' }}</span>
+                <span v-if="!s.is_enabled" class="pill failed" style="margin-left:4px">停用</span>
+              </td>
               <td class="mono">{{ s.api_url }}</td>
-              <td><code>{{ s.cron_expr || '手动' }}</code></td>
+              <td>
+                <code>{{ s.cron_expr || '手动' }}</code>
+                <small v-if="s.sync_policy?.data_opt" class="muted" style="margin-left:6px">{{ Number(s.sync_policy.data_opt) === 1 ? '仅新增' : '仅更新' }}</small>
+                <small v-if="s.sync_policy?.filter_from" class="muted" style="margin-left:6px">限定线路:{{ s.sync_policy.filter_from }}</small>
+              </td>
               <td class="ops">
+                <button class="btn ghost sm" @click="openEditCollectSource(s)">编辑</button>
                 <button class="btn primary sm" @click="openBrowseSource(s)">浏览精准补片</button>
                 <button class="btn ghost sm" @click="openMappingModal(s)">绑定分类</button>
                 <button class="btn ghost sm" @click="triggerCollect(s.id, 24)">采今日</button>
@@ -1810,9 +2441,9 @@ onMounted(boot);
         </table>
       </section>
 
-      <!-- Play Sources -->
+      <!-- Play Sources (V1.4 MacCMS vodplayer/info Parity: Edit Modal, Sort, Inline Toggle, PlayTip & Ad-Filter) -->
       <section v-else-if="activeTab === 'sources'">
-        <h1>播放线路与解析器</h1>
+        <h1>播放线路与解析器管理</h1>
         <form class="inline-form" @submit.prevent="addPlaySource">
           <input v-model="psForm.code" placeholder="线路标识（如 ffm3u8）" required />
           <input v-model="psForm.name" placeholder="展示名称（如 非凡极速）" required />
@@ -1830,11 +2461,27 @@ onMounted(boot);
           </label>
         </div>
         <table class="table">
-          <thead><tr><th>ID</th><th>Code</th><th>名称</th><th>类型</th><th>操作</th></tr></thead>
+          <thead><tr><th>ID</th><th>Code</th><th>名称</th><th>类型</th><th>排序</th><th>状态</th><th>提示文案 / 去广告</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="ps in playSources" :key="ps.id">
-              <td>{{ ps.id }}</td><td><code>{{ ps.code }}</code></td><td>{{ ps.name }}</td><td>{{ ps.source_type }}</td>
-              <td><button class="btn danger sm" @click="removePlaySource(ps.id)">删除</button></td>
+              <td>{{ ps.id }}</td>
+              <td><code>{{ ps.code }}</code></td>
+              <td><strong>{{ ps.name }}</strong></td>
+              <td><code>{{ ps.source_type }}</code></td>
+              <td>{{ ps.sort_order }}</td>
+              <td>
+                <button type="button" class="switch-pill" :class="ps.is_enabled ? 'on' : 'off'" @click="togglePlaySourceEnabled(ps)">
+                  {{ ps.is_enabled ? '启用' : '停用' }}
+                </button>
+              </td>
+              <td class="mono">
+                <span v-if="ps.parser_config?.enable_ad_filter" class="pill completed" style="margin-right:4px">去广告</span>
+                {{ ps.parser_config?.tip || ps.parser_config?.primary_parser || '-' }}
+              </td>
+              <td class="ops">
+                <button class="btn primary sm" @click="openEditPlaySource(ps)">编辑</button>
+                <button class="btn danger sm" @click="removePlaySource(ps.id)">删除</button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -2134,20 +2781,82 @@ onMounted(boot);
         </table>
       </section>
 
-      <!-- V1.3: Multi-Tier Member Groups Permission Matrix & Point Ledger -->
+      <!-- V1.4: Admin Member Management (MacCMS user/index + user/info) -->
+      <section v-else-if="activeTab === 'users'">
+        <div class="head-bar">
+          <h1>会员账号管理 <small style="font-size:13px;color:#94a3b8">(共 {{ userTotal }} 位会员)</small></h1>
+          <div class="actions">
+            <select v-model.number="userFilterGroup" style="width:135px" @change="userPage = 1; refreshAll()">
+              <option :value="0">全部会员组</option>
+              <option v-for="g in memberGroups" :key="g.id" :value="g.id">{{ g.name }}</option>
+            </select>
+            <select v-model="userFilterStatus" style="width:110px" @change="userPage = 1; refreshAll()">
+              <option value="">全部状态</option>
+              <option value="1">正常</option>
+              <option value="0">已封禁</option>
+            </select>
+            <input v-model="userSearch" placeholder="搜索账号/邮箱/邀请码..." style="width:200px" @keyup.enter="userPage = 1; refreshAll()" />
+            <button class="btn primary" @click="userPage = 1; refreshAll()">筛选</button>
+          </div>
+        </div>
+        <table class="table">
+          <thead><tr><th>ID</th><th>账号 / 昵称 / 邮箱</th><th>会员组 & VIP到期</th><th>积分</th><th>邀请码 / 邀请数</th><th>状态</th><th>最后登录</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="u in adminUsers" :key="u.id">
+              <td>#{{ u.id }}</td>
+              <td>
+                <strong>{{ u.username }}</strong> <span v-if="u.role === 'super_admin'" class="pill failed">超管</span>
+                <div class="muted" style="text-align:left;font-size:12px">{{ u.nickname || '-' }} · {{ u.email }}</div>
+              </td>
+              <td>
+                <span class="pill">{{ u.group_name }}</span>
+                <div v-if="u.vip_expire_at" style="font-size:11px;color:#6ee7b7;margin-top:3px">到期：{{ new Date(u.vip_expire_at).toLocaleDateString() }}</div>
+              </td>
+              <td><strong>{{ u.points }}</strong></td>
+              <td><code>{{ u.invite_code || '-' }}</code> · {{ u.referral_count }} 人</td>
+              <td>
+                <button type="button" class="switch-pill" :class="u.status === 1 ? 'on' : 'off'" :disabled="u.role === 'super_admin'" @click="toggleMemberStatus(u)">
+                  {{ u.status === 1 ? '正常' : '封禁' }}
+                </button>
+              </td>
+              <td style="font-size:12px">{{ u.last_login_at ? new Date(u.last_login_at).toLocaleString() : '从未' }}<br /><small class="muted">{{ u.last_login_ip || '-' }}</small></td>
+              <td class="ops">
+                <button class="btn primary sm" @click="openEditMember(u)">编辑</button>
+                <button v-if="u.role !== 'super_admin'" class="btn danger sm" @click="removeMember(u)">删除</button>
+              </td>
+            </tr>
+            <tr v-if="!adminUsers.length"><td colspan="8" class="muted">暂无匹配的会员记录</td></tr>
+          </tbody>
+        </table>
+        <div class="pager-bar">
+          <span>第 {{ userPage }} / {{ userTotalPages }} 页 · 共 {{ userTotal }} 位会员</span>
+          <div class="ops">
+            <button class="btn ghost sm" :disabled="userPage <= 1" @click="changeUserPage(userPage - 1)">← 上一页</button>
+            <button class="btn ghost sm" :disabled="userPage >= userTotalPages" @click="changeUserPage(userPage + 1)">下一页 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- V1.3 + V1.4: Multi-Tier Member Groups Multi-Cycle Pricing, Category Popedom Matrix & Point Ledger -->
       <section v-else-if="activeTab === 'groups'">
-        <h1>会员组权限矩阵与全站积分账本</h1>
+        <h1>会员组权限矩阵、多周期积分定价与全站积分账本</h1>
         <div v-for="g in memberGroups" :key="g.id" class="panel" style="margin-bottom:14px">
           <div class="head-bar" style="margin-bottom:10px">
             <strong>{{ g.name }} (<code>{{ g.code }}</code> · Lv.{{ g.level }})</strong>
-            <button class="btn primary sm" @click="saveMemberGroup(g)">保存权限配置</button>
+            <div class="ops">
+              <button class="btn ghost sm" @click="openPopedomModal(g)">配置分分类权限矩阵</button>
+              <button class="btn primary sm" @click="saveMemberGroup(g)">保存权限与定价</button>
+            </div>
           </div>
           <div class="form-grid" style="grid-template-columns:repeat(4, 1fr)">
             <label>显示名称 <input v-model="g.name" /></label>
-            <label>积分自助升级价 <input v-model.number="g.upgrade_points" type="number" min="0" /></label>
-            <label>有效期（天） <input v-model.number="g.valid_days" type="number" min="0" /></label>
+            <label>包天积分 (1天) <input v-model.number="g.points_day" type="number" min="0" /></label>
+            <label>包周积分 (7天) <input v-model.number="g.points_week" type="number" min="0" /></label>
+            <label>包月积分 (30天) <input v-model.number="g.points_month" type="number" min="0" /></label>
+            <label>包年积分 (365天) <input v-model.number="g.points_year" type="number" min="0" /></label>
             <label>全局试看秒数 <input v-model.number="g.trysee_sec" type="number" min="0" /></label>
             <label>TVOD 点播折扣 (%) <input v-model.number="g.discount_pct" type="number" min="10" max="100" /></label>
+            <label>默认升级积分 <input v-model.number="g.upgrade_points" type="number" min="0" /></label>
           </div>
           <div class="checks" style="margin-bottom:0">
             <label><input v-model="g.can_watch_vip" type="checkbox" /> 畅看 VIP 剧集</label>
@@ -2319,9 +3028,31 @@ onMounted(boot);
         </table>
       </section>
 
-      <!-- V1.2: Friend Links, Anti-Loss Site Popup & Global Service Keys -->
+      <!-- V1.2 + V1.4: UGC Governance, Friend Links, Anti-Loss Site Popup & Global Service Keys -->
       <section v-else-if="activeTab === 'operations'">
-        <h1>站长运营中心：防失联弹窗、友情链接与全局密钥</h1>
+        <h1>站长运营中心：UGC 审核治理、防失联弹窗、友链与全局密钥</h1>
+
+        <div class="panel" style="margin-bottom:20px">
+          <h3>UGC 评论审核、敏感词库与站点安全开关（MacCMS system/configcomment + configuser）</h3>
+          <div class="checks" style="flex-wrap:wrap">
+            <label><input v-model="governanceForm.comment_enabled" type="checkbox" /> 开启全站影评与弹幕</label>
+            <label><input v-model="governanceForm.comment_audit" type="checkbox" /> 影评先审后发（新评论待审核）</label>
+            <label><input v-model="governanceForm.comment_require_login" type="checkbox" /> 评论/弹幕需登录</label>
+            <label><input v-model="governanceForm.gbook_enabled" type="checkbox" /> 开启求片留言板</label>
+            <label><input v-model="governanceForm.gbook_require_login" type="checkbox" /> 求片留言需登录</label>
+            <label><input v-model="governanceForm.allow_register" type="checkbox" /> 开放新会员注册</label>
+            <label><input v-model="governanceForm.maintenance_mode" type="checkbox" /> <strong style="color:#fbbf24">全站维护模式 (前台返回 503)</strong></label>
+          </div>
+          <div class="form-grid">
+            <label>敏感词过滤词库（逗号分隔，自动替换为 ***）
+              <input v-model="sensitiveWordsText" placeholder="如：赌博, 违禁词, 广告链接" />
+            </label>
+            <label>维护模式公告文案
+              <input v-model="governanceForm.maintenance_notice" />
+            </label>
+          </div>
+          <button class="btn primary sm" style="margin-top:12px" @click="saveGovernanceSettings">保存 UGC 与站点治理配置</button>
+        </div>
 
         <div class="panel" style="margin-bottom:20px">
           <h3>首页防失联弹窗公告</h3>
@@ -2370,21 +3101,25 @@ onMounted(boot);
         </div>
       </section>
 
-      <!-- Phase 3: Comments Moderation -->
+      <!-- Phase 3 + V1.4: Comments Moderation (with Approve Workflow) -->
       <section v-else-if="activeTab === 'comments'">
         <h1>影评与留言审核</h1>
         <table class="table">
-          <thead><tr><th>ID</th><th>影片ID</th><th>昵称</th><th>评分</th><th>内容</th><th>操作</th></tr></thead>
+          <thead><tr><th>ID</th><th>影片ID</th><th>昵称</th><th>评分</th><th>状态</th><th>内容</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="c in comments" :key="c.id">
               <td>#{{ c.id }}</td>
               <td>{{ c.video_id ?? '求片留言' }}</td>
               <td>{{ c.author_name }}</td>
               <td>{{ c.rating || '-' }}</td>
+              <td><span class="pill" :class="c.status === 1 ? 'completed' : 'running'">{{ c.status === 1 ? '已发布' : '待审核' }}</span></td>
               <td>{{ c.content }}</td>
-              <td><button class="btn danger sm" @click="removeComment(c.id)">删除</button></td>
+              <td class="ops">
+                <button v-if="c.status === 0" class="btn primary sm" @click="approveCommentItem(c.id)">审核通过</button>
+                <button class="btn danger sm" @click="removeComment(c.id)">删除</button>
+              </td>
             </tr>
-            <tr v-if="!comments.length"><td colspan="6" class="muted">暂无评论记录</td></tr>
+            <tr v-if="!comments.length"><td colspan="7" class="muted">暂无评论记录</td></tr>
           </tbody>
         </table>
       </section>
@@ -2600,6 +3335,236 @@ onMounted(boot);
       <div class="actions" style="margin-top:14px">
         <button class="btn ghost" @click="showMigratorModal = false">关闭</button>
         <button class="btn primary" @click="runMacCMSMigration">{{ migratorForm.dry_run ? '执行演练预览' : '开始正式迁移' }}</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- V1.4 Modal: Full MacCMS-Grade Category Detail Editor (type/info.html) -->
+  <div v-if="editingCategory" class="modal-mask" @click.self="editingCategory = null">
+    <div class="modal wide">
+      <h2>{{ catDetailForm.id ? `编辑分类 #${catDetailForm.id}` : '新建分类' }}</h2>
+      <div class="section-divider">基础属性与归属层级</div>
+      <div class="form-grid">
+        <label>归属模型 (model_type)
+          <select v-model="catDetailForm.model_type">
+            <option value="video">视频模型 (video)</option>
+            <option value="article">资讯模型 (article)</option>
+            <option value="actor">明星模型 (actor)</option>
+          </select>
+        </label>
+        <label>上级父分类 (parent_id)
+          <select v-model.number="catDetailForm.parent_id">
+            <option :value="0">顶级分类 (无上级)</option>
+            <option v-for="p in topLevelCategories.filter((x) => x.id !== catDetailForm.id)" :key="p.id" :value="p.id">{{ p.name }} (#{{ p.id }})</option>
+          </select>
+        </label>
+        <label>分类名称 <input v-model="catDetailForm.name" placeholder="如：科幻片" required /></label>
+        <label>URL Slug <input v-model="catDetailForm.slug" placeholder="如：scifi（留空自动生成）" /></label>
+        <label>排序权重（越小越靠前） <input v-model.number="catDetailForm.sort_order" type="number" /></label>
+        <label>外链跳转 URL（填写后访问分类页自动 302 跳转） <input v-model="catDetailForm.jump_url" placeholder="选填，如 https://..." /></label>
+        <label>分类封面图 URL <input v-model="catDetailForm.cover_url" placeholder="选填" /></label>
+        <label style="flex-direction:row;align-items:center;gap:8px;margin-top:22px"><input v-model="catDetailForm.is_visible" type="checkbox" style="width:auto" /> 前台启用显示</label>
+      </div>
+
+      <div class="section-divider">独立模板绑定（留空使用主题默认模板）</div>
+      <div class="form-grid" style="grid-template-columns:repeat(3,1fr)">
+        <label>列表/筛选页模板 <input v-model="catDetailForm.tpl_list" placeholder="pages/category.html" /></label>
+        <label>内容详情页模板 <input v-model="catDetailForm.tpl_detail" placeholder="pages/detail.html" /></label>
+        <label>播放页模板 <input v-model="catDetailForm.tpl_play" placeholder="pages/play.html" /></label>
+      </div>
+
+      <div class="section-divider">独立分类 SEO 覆写（留空继承全站 SEO 模板）</div>
+      <div class="form-grid" style="grid-template-columns:repeat(3,1fr)">
+        <label>SEO 标题 <input v-model="catDetailForm.seo_title" placeholder="支持 {site_name} {category}" /></label>
+        <label>SEO 关键词 <input v-model="catDetailForm.seo_keywords" /></label>
+        <label>SEO 描述 <input v-model="catDetailForm.seo_description" /></label>
+      </div>
+
+      <div class="section-divider">扩展筛选配置 (FilterSchema / type_extend，逗号分隔)</div>
+      <div class="form-grid">
+        <label>扩展分类/剧情 (genres) <input v-model="catDetailForm.ext_genres" placeholder="动作,喜剧,科幻,爱情,悬疑,恐怖" /></label>
+        <label>扩展地区 (regions) <input v-model="catDetailForm.ext_regions" placeholder="中国大陆,美国,日本,韩国,香港,台湾" /></label>
+        <label>扩展语言 (languages) <input v-model="catDetailForm.ext_languages" placeholder="国语,英语,日语,韩语,粤语" /></label>
+        <label>扩展年代 (years) <input v-model="catDetailForm.ext_years" placeholder="2026,2025,2024,2023,2022,2021" /></label>
+        <label>扩展资源状态 (states) <input v-model="catDetailForm.ext_states" placeholder="正片,预告片,花絮" /></label>
+        <label>扩展画质版本 (versions) <input v-model="catDetailForm.ext_versions" placeholder="4K原盘,HD高清,蓝光,枪版" /></label>
+      </div>
+
+      <div class="actions" style="margin-top:16px">
+        <button class="btn ghost" @click="editingCategory = null">取消</button>
+        <button class="btn primary" @click="saveCategoryDetail">保存分类完整配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- V1.4 Modal: Transfer Category Data (MacCMS type/move) -->
+  <div v-if="showCatTransferModal" class="modal-mask" @click.self="showCatTransferModal = false">
+    <div class="modal">
+      <h2>转移分类数据</h2>
+      <p class="muted" style="text-align:left">将已勾选的 <strong>{{ selectedCatIds.length }}</strong> 个分类（ID：<code>{{ selectedCatIds.join(', ') }}</code>）下的全部影片批量转移至以下目标分类：</p>
+      <label style="margin:14px 0">目标分类
+        <select v-model.number="transferTargetCatId">
+          <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.parent_id ? '├ ' : '' }}{{ c.name }} (#{{ c.id }})</option>
+        </select>
+      </label>
+      <div class="actions">
+        <button class="btn ghost" @click="showCatTransferModal = false">取消</button>
+        <button class="btn primary" @click="confirmTransferCategoryData">确认转移全部影片</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- V1.4 Modal: Edit Admin Member (MacCMS user/info) -->
+  <div v-if="editingMember" class="modal-mask" @click.self="editingMember = null">
+    <div class="modal">
+      <h2>编辑会员 — {{ memberForm.username }} (#{{ memberForm.id }})</h2>
+      <div class="form-grid">
+        <label>昵称 <input v-model="memberForm.nickname" /></label>
+        <label>邮箱 <input v-model="memberForm.email" /></label>
+        <label>所属会员组
+          <select v-model.number="memberForm.group_id">
+            <option v-for="g in memberGroups" :key="g.id" :value="g.id">{{ g.name }} (Lv.{{ g.level }})</option>
+          </select>
+        </label>
+        <label>当前积分（变更自动记入账本） <input v-model.number="memberForm.points" type="number" /></label>
+        <label>账号状态
+          <select v-model.number="memberForm.status">
+            <option :value="1">正常启用</option>
+            <option :value="0">封禁停用</option>
+          </select>
+        </label>
+        <label>重置登录密码（留空不修改） <input v-model="memberForm.new_password" type="password" placeholder="至少 6 位" /></label>
+      </div>
+      <div style="margin-top:12px">
+        <label>VIP 到期时间
+          <div class="inline-form" style="margin-bottom:0">
+            <input v-model="memberForm.vip_expire_at" type="datetime-local" style="flex:1" />
+            <button type="button" class="btn ghost sm" @click="addDaysToMemberVIP(30)">+30天</button>
+            <button type="button" class="btn ghost sm" @click="addDaysToMemberVIP(365)">+1年</button>
+            <button type="button" class="btn danger sm" @click="memberForm.vip_expire_at = ''">清空</button>
+          </div>
+        </label>
+      </div>
+      <div class="actions" style="margin-top:16px">
+        <button class="btn ghost" @click="editingMember = null">取消</button>
+        <button class="btn primary" @click="saveMemberDetail">保存会员修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- V1.4 Modal: MemberGroup Per-Category Popedom Matrix (MacCMS group/info) -->
+  <div v-if="popedomGroup" class="modal-mask" @click.self="popedomGroup = null">
+    <div class="modal xl">
+      <div class="head-bar" style="margin-bottom:10px">
+        <h2>分分类细粒度权限矩阵 — {{ popedomGroup.name }}</h2>
+        <div class="ops">
+          <button class="btn ghost sm" @click="applyPopedomPreset('all')">一键全权</button>
+          <button class="btn ghost sm" @click="applyPopedomPreset('play')">允许播放</button>
+          <button class="btn ghost sm" @click="applyPopedomPreset('browse')">仅列表详情+试看</button>
+          <button class="btn danger sm" @click="applyPopedomPreset('clear')">清空全部</button>
+        </div>
+      </div>
+      <div style="max-height:55vh;overflow-y:auto;border:1px solid #222b3d;border-radius:10px">
+        <div class="popedom-row head">
+          <span>分类名称</span>
+          <span v-for="p in POPEDOM_PERMS" :key="p.key">{{ p.label }}</span>
+        </div>
+        <div v-for="{ node, isChild } in flatCategoryRows" :key="node.id" class="popedom-row" :class="{ 'tree-child-row': isChild }">
+          <span><span v-if="isChild" class="tree-branch">├</span><strong>{{ node.name }}</strong> <small class="muted">#{{ node.id }}</small></span>
+          <label v-for="p in POPEDOM_PERMS" :key="p.key">
+            <input v-model="popedomDraft[String(node.id)][p.key]" type="checkbox" /> {{ p.label }}
+          </label>
+        </div>
+      </div>
+      <div class="actions" style="margin-top:16px">
+        <button class="btn ghost" @click="popedomGroup = null">取消</button>
+        <button class="btn primary" @click="savePopedomMatrix">保存分分类权限矩阵</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- V1.4 Modal: Edit PlaySource & Parser Config (MacCMS vodplayer/info) -->
+  <div v-if="editingPlaySource" class="modal-mask" @click.self="editingPlaySource = null">
+    <div class="modal">
+      <h2>编辑播放线路 — {{ psEditForm.code }} (#{{ psEditForm.id }})</h2>
+      <div class="form-grid">
+        <label>展示名称 <input v-model="psEditForm.name" /></label>
+        <label>线路类型
+          <select v-model="psEditForm.source_type">
+            <option value="external_m3u8">external_m3u8 (直链切片)</option>
+            <option value="hosted_hls">hosted_hls (自有切片托管)</option>
+            <option value="parser_iframe">parser_iframe (外部解析)</option>
+          </select>
+        </label>
+        <label>排序权重 <input v-model.number="psEditForm.sort_order" type="number" /></label>
+        <label>备注 <input v-model="psEditForm.remarks" /></label>
+      </div>
+      <label style="display:block;margin-top:10px">播放页温馨提示横幅 (tip，展示于播放器上方，如“无需安装插件，若卡顿请切换线路”)
+        <input v-model="psEditForm.tip" placeholder="留空不显示提示条" />
+      </label>
+      <label style="display:block;margin-top:10px">主解析接口前缀 URL
+        <input v-model="psEditForm.primary_parser" placeholder="https://parse.example.com/?url=" />
+      </label>
+      <label style="display:block;margin-top:10px">备用解析接口列表（每行一条）
+        <textarea v-model="psEditForm.fallback_parsers_text" rows="3" />
+      </label>
+      <div class="checks">
+        <label><input v-model="psEditForm.is_enabled" type="checkbox" /> 启用此播放线路</label>
+        <label><input v-model="psEditForm.enable_ad_filter" type="checkbox" /> 启用 M3U8 代理智能去插播广告</label>
+      </div>
+      <div class="actions">
+        <button class="btn ghost" @click="editingPlaySource = null">取消</button>
+        <button class="btn primary" @click="savePlaySourceEdit">保存播放线路配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- V1.4 Modal: Edit CollectSource & SyncPolicy (MacCMS collect/info) -->
+  <div v-if="editingCollectSource" class="modal-mask" @click.self="editingCollectSource = null">
+    <div class="modal wide">
+      <h2>编辑采集源 — {{ csEditForm.name }} (#{{ csEditForm.id }})</h2>
+      <div class="form-grid">
+        <label>资源站名称 <input v-model="csEditForm.name" /></label>
+        <label>接口协议（测试连通性可自动识别）
+          <select v-model="csEditForm.protocol">
+            <option value="maccms_json">MacCMS JSON (推荐)</option>
+            <option value="maccms_xml">MacCMS XML</option>
+          </select>
+        </label>
+        <label>限速 QPS <input v-model.number="csEditForm.rate_limit_qps" type="number" min="1" max="50" /></label>
+        <label>定时采集表达式 <input v-model="csEditForm.cron_expr" placeholder="@hourly / @daily / @every 30m" /></label>
+      </div>
+      <label style="display:block;margin-top:10px">接口地址 URL
+        <div class="inline-form" style="margin-bottom:0">
+          <input v-model="csEditForm.api_url" style="flex:1" />
+          <button type="button" class="btn ghost" @click="runTestCollectConnectivity(csEditForm.api_url, csEditForm.attach_param, true)">测试连通性并识别协议</button>
+        </div>
+      </label>
+      <div v-if="csTestResult" class="alert ok" style="margin-top:10px;margin-bottom:0">{{ csTestResult }}</div>
+
+      <div class="section-divider">独立入库过滤与附加参数策略 (SyncPolicy)</div>
+      <div class="form-grid">
+        <label>附加请求参数 (attach_param，如 ct=1) <input v-model="csEditForm.attach_param" placeholder="如 ct=1&ac_extra=1" /></label>
+        <label>数据入库模式 (data_opt)
+          <select v-model.number="csEditForm.data_opt">
+            <option :value="0">新增 + 更新（默认全量同步）</option>
+            <option :value="1">仅新增（跳过片库已有影片）</option>
+            <option :value="2">仅更新（不入新片，仅补全剧集）</option>
+          </select>
+        </label>
+        <label>限定采集播放器代码 (filter_from，逗号分隔) <input v-model="csEditForm.filter_from" placeholder="如 feifanm3u8,wolongm3u8（留空采集全部）" /></label>
+        <label>限定采集年份 (filter_year，逗号分隔) <input v-model="csEditForm.filter_year" placeholder="如 2025,2026（留空不限年份）" /></label>
+        <label>海报图片同步策略 (sync_pic_opt)
+          <select v-model="csEditForm.sync_pic_opt">
+            <option value="default">跟随全局配置</option>
+            <option value="disable">禁用此源海报本地化（直接存外链）</option>
+          </select>
+        </label>
+        <label style="flex-direction:row;align-items:center;gap:8px;margin-top:22px"><input v-model="csEditForm.is_enabled" type="checkbox" style="width:auto" /> 启用此采集源定时任务</label>
+      </div>
+      <div class="actions" style="margin-top:16px">
+        <button class="btn ghost" @click="editingCollectSource = null">取消</button>
+        <button class="btn primary" @click="saveCollectSourceEdit">保存采集源配置</button>
       </div>
     </div>
   </div>
