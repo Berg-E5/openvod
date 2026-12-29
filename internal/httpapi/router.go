@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -178,7 +179,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"app":     deps.Config.App.Name,
-				"version": "1.3.0",
+				"version": "1.4.0",
 				"env":     deps.Config.App.Env,
 				"ssr":     deps.Config.App.EnableSSR,
 				"db":      deps.Config.Database.Driver,
@@ -224,6 +225,10 @@ func NewRouter(deps Dependencies) http.Handler {
 		// --- Auth API (Protected by strict brute-force rate limit) ---
 		api.Route("/auth", func(auth chi.Router) {
 			auth.With(authRateLimit).Post("/register", func(w http.ResponseWriter, r *http.Request) {
+				if !deps.Community.GetGovernance(r.Context()).AllowRegister {
+					writeError(w, http.StatusForbidden, 40301, "站点已暂时关闭新会员注册")
+					return
+				}
 				var req identity.RegisterRequest
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 					writeError(w, http.StatusBadRequest, 40001, "invalid json payload")
@@ -316,13 +321,18 @@ func NewRouter(deps Dependencies) http.Handler {
 			me.Post("/upgrade-group", func(w http.ResponseWriter, r *http.Request) {
 				claims := identity.ClaimsFromContext(r.Context())
 				var body struct {
-					GroupID int64 `json:"group_id"`
+					GroupID int64  `json:"group_id"`
+					Cycle   string `json:"cycle"` // day | week | month | year
 				}
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.GroupID <= 0 {
 					writeError(w, http.StatusBadRequest, 40001, "group_id is required")
 					return
 				}
-				res, err := deps.Commerce.UpgradeGroupWithPoints(r.Context(), claims.UserID, body.GroupID)
+				cycle := strings.TrimSpace(body.Cycle)
+				if cycle == "" {
+					cycle = "month"
+				}
+				res, err := deps.Commerce.UpgradeGroupWithPointsCycle(r.Context(), claims.UserID, body.GroupID, cycle)
 				if err != nil {
 					writeError(w, http.StatusBadRequest, 40001, err.Error())
 					return
@@ -1095,7 +1105,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				})
 			})
 
-			// Categories CRUD
+			// Categories CRUD + V1.4 MacCMS-Grade Tree, Batch Inline Save, Transfer Data & Status Toggle
 			adm.Get("/categories", func(w http.ResponseWriter, r *http.Request) {
 				cats, err := deps.Catalog.ListAllCategories(r.Context())
 				if err != nil {
@@ -1103,6 +1113,64 @@ func NewRouter(deps Dependencies) http.Handler {
 					return
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"items": cats})
+			})
+			adm.Get("/categories/tree", func(w http.ResponseWriter, r *http.Request) {
+				tree, err := deps.Catalog.ListCategoryTree(r.Context(), r.URL.Query().Get("model_type"))
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": tree})
+			})
+			adm.Put("/categories/batch", func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Items []catalog.CategoryInlinePatch `json:"items"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				cnt, err := deps.Catalog.BatchUpdateCategories(r.Context(), body.Items)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "category.batch_update", fmt.Sprintf("count=%d", cnt), "")
+				writeJSON(w, http.StatusOK, map[string]any{"updated": cnt})
+			})
+			adm.Post("/categories/transfer", func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					FromIDs  []int64 `json:"from_ids"`
+					TargetID int64   `json:"target_id"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				moved, err := deps.Catalog.TransferCategoryData(r.Context(), body.FromIDs, body.TargetID)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "category.transfer", fmt.Sprintf("target=%d", body.TargetID), fmt.Sprintf("moved=%d", moved))
+				writeJSON(w, http.StatusOK, map[string]any{"moved_videos": moved})
+			})
+			adm.Put("/categories/status", func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					IDs       []int64 `json:"ids"`
+					IsVisible bool    `json:"is_visible"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				affected, err := deps.Catalog.SetCategoriesStatus(r.Context(), body.IDs, body.IsVisible)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "category.batch_status", fmt.Sprintf("visible=%v", body.IsVisible), fmt.Sprintf("affected=%d", affected))
+				writeJSON(w, http.StatusOK, map[string]any{"affected": affected})
 			})
 			adm.Post("/categories", func(w http.ResponseWriter, r *http.Request) {
 				var cat domain.Category
@@ -1483,6 +1551,63 @@ func NewRouter(deps Dependencies) http.Handler {
 				audit(r, "collect.source.create", src.Name, src.APIURL)
 				writeJSON(w, http.StatusCreated, src)
 			})
+			adm.Put("/collect/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid source id")
+					return
+				}
+				var existing domain.CollectSource
+				if err := deps.DB.First(&existing, id).Error; err != nil {
+					writeError(w, http.StatusNotFound, 40401, "collect source not found")
+					return
+				}
+				var patch domain.CollectSource
+				if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json payload")
+					return
+				}
+				if strings.TrimSpace(patch.Name) != "" {
+					existing.Name = strings.TrimSpace(patch.Name)
+				}
+				if strings.TrimSpace(patch.APIURL) != "" {
+					existing.APIURL = strings.TrimSpace(patch.APIURL)
+				}
+				if strings.TrimSpace(patch.Protocol) != "" {
+					existing.Protocol = strings.TrimSpace(patch.Protocol)
+				}
+				if patch.RateLimitQPS > 0 {
+					existing.RateLimitQPS = patch.RateLimitQPS
+				}
+				existing.CronExpr = strings.TrimSpace(patch.CronExpr)
+				existing.IsEnabled = patch.IsEnabled
+				if patch.SyncPolicy != nil {
+					existing.SyncPolicy = patch.SyncPolicy
+				}
+				existing.UpdatedAt = time.Now()
+				if err := deps.DB.Save(&existing).Error; err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "collect.source.update", existing.Name, existing.APIURL)
+				writeJSON(w, http.StatusOK, existing)
+			})
+			adm.Post("/collect/test", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					APIURL      string `json:"api_url"`
+					AttachParam string `json:"attach_param"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.APIURL) == "" {
+					writeError(w, http.StatusBadRequest, 40001, "api_url is required")
+					return
+				}
+				res, err := deps.Collector.TestSourceConnectivity(r.Context(), req.APIURL, req.AttachParam)
+				if err != nil {
+					writeError(w, http.StatusBadGateway, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, res)
+			})
 			adm.Delete("/collect/sources/{id}", func(w http.ResponseWriter, r *http.Request) {
 				id, ok := parseIDParam(r, "id")
 				if !ok {
@@ -1504,7 +1629,13 @@ func NewRouter(deps Dependencies) http.Handler {
 					writeError(w, http.StatusNotFound, 40401, "collect source not found")
 					return
 				}
-				cats, err := deps.Collector.FetchRemoteCategories(r.Context(), src.APIURL)
+				attachParam := ""
+				if src.SyncPolicy != nil {
+					if v, ok := src.SyncPolicy["attach_param"].(string); ok {
+						attachParam = v
+					}
+				}
+				cats, err := deps.Collector.FetchRemoteCategoriesWithParam(r.Context(), src.APIURL, attachParam)
 				if err != nil {
 					writeError(w, http.StatusBadGateway, 50001, "拉取远端分类失败: "+err.Error())
 					return
@@ -1634,7 +1765,13 @@ func NewRouter(deps Dependencies) http.Handler {
 					writeError(w, http.StatusNotFound, 40401, "collect source not found")
 					return
 				}
-				remote, err := deps.Collector.FetchRemoteCategories(r.Context(), src.APIURL)
+				attachParam := ""
+				if src.SyncPolicy != nil {
+					if v, ok := src.SyncPolicy["attach_param"].(string); ok {
+						attachParam = v
+					}
+				}
+				remote, err := deps.Collector.FetchRemoteCategoriesWithParam(r.Context(), src.APIURL, attachParam)
 				if err != nil {
 					writeError(w, http.StatusBadGateway, 50001, err.Error())
 					return
@@ -2093,7 +2230,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				writeJSON(w, http.StatusOK, map[string]any{"saved": true})
 			})
 
-			// Comments Moderation
+			// Comments Moderation & V1.4 Governance
 			adm.Get("/comments", func(w http.ResponseWriter, r *http.Request) {
 				items, err := deps.Community.ListComments(r.Context(), nil, true)
 				if err != nil {
@@ -2101,6 +2238,19 @@ func NewRouter(deps Dependencies) http.Handler {
 					return
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			adm.Post("/comments/{id}/approve", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid comment id")
+					return
+				}
+				if err := deps.Community.ApproveComment(r.Context(), id); err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "comment.approve", strconv.FormatInt(id, 10), "")
+				writeJSON(w, http.StatusOK, map[string]any{"approved": id})
 			})
 			adm.Delete("/comments/{id}", func(w http.ResponseWriter, r *http.Request) {
 				id, ok := parseIDParam(r, "id")
@@ -2110,6 +2260,22 @@ func NewRouter(deps Dependencies) http.Handler {
 				}
 				_ = deps.Community.DeleteComment(r.Context(), id)
 				writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+			})
+			adm.Get("/governance", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, deps.Community.GetGovernance(r.Context()))
+			})
+			adm.Put("/governance", func(w http.ResponseWriter, r *http.Request) {
+				var cfg community.GovernanceConfig
+				if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				if err := deps.Community.SaveGovernance(r.Context(), cfg); err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "governance.update", "site", fmt.Sprintf("audit=%v allow_reg=%v maint=%v", cfg.CommentAudit, cfg.AllowRegister, cfg.MaintenanceMode))
+				writeJSON(w, http.StatusOK, cfg)
 			})
 
 			// V1.1: Editorial Topics, Dead-Link Health Probe, Search Insights, Orders & System Settings
@@ -2464,6 +2630,79 @@ func NewRouter(deps Dependencies) http.Handler {
 				writeJSON(w, http.StatusOK, map[string]any{"items": items})
 			})
 
+			// V1.4: Admin Member Management (MacCMS user/index + user/info)
+			adm.Get("/users", func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				groupID, _ := strconv.ParseInt(q.Get("group_id"), 10, 64)
+				page, _ := strconv.Atoi(q.Get("page"))
+				pageSize, _ := strconv.Atoi(q.Get("page_size"))
+				var statusPtr *int16
+				if st := strings.TrimSpace(q.Get("status")); st != "" {
+					if v, err := strconv.Atoi(st); err == nil {
+						s16 := int16(v)
+						statusPtr = &s16
+					}
+				}
+				res, err := deps.Identity.AdminListUsers(r.Context(), q.Get("q"), groupID, statusPtr, page, pageSize)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, res)
+			})
+			adm.Put("/users/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid user id")
+					return
+				}
+				var in identity.AdminUpdateUserInput
+				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				updated, err := deps.Identity.AdminUpdateUser(r.Context(), id, in)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "user.update", updated.Username, fmt.Sprintf("group=%d points=%d status=%d", updated.GroupID, updated.Points, updated.Status))
+				writeJSON(w, http.StatusOK, updated)
+			})
+			adm.Put("/users/{id}/status", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid user id")
+					return
+				}
+				var body struct {
+					Status int16 `json:"status"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				if err := deps.Identity.AdminSetUserStatus(r.Context(), id, body.Status); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "user.status", strconv.FormatInt(id, 10), fmt.Sprintf("status=%d", body.Status))
+				writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": body.Status})
+			})
+			adm.Delete("/users/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid user id")
+					return
+				}
+				if err := deps.Identity.AdminDeleteUser(r.Context(), id); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "user.delete", strconv.FormatInt(id, 10), "")
+				writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+			})
+
 			adm.Get("/actors", func(w http.ResponseWriter, r *http.Request) {
 				items, err := deps.Catalog.AdminListActors(r.Context(), r.URL.Query().Get("q"), 80)
 				if err != nil {
@@ -2637,6 +2876,22 @@ func NewRouter(deps Dependencies) http.Handler {
 
 	// 4. Built-in Go SSR Frontend (Mode A)
 	if deps.Config.App.EnableSSR && deps.Theme != nil {
+		checkMaintenance := func(w http.ResponseWriter, r *http.Request) bool {
+			gov := deps.Community.GetGovernance(r.Context())
+			if !gov.MaintenanceMode {
+				return false
+			}
+			notice := gov.MaintenanceNotice
+			if strings.TrimSpace(notice) == "" {
+				notice = "系统正在例行维护升级，请稍后访问。"
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>站点维护中 - %s</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#08080c;color:#f4f4f6;font-family:system-ui,-apple-system,sans-serif}.box{max-width:460px;padding:36px;border-radius:18px;background:#12121a;border:1px solid #262634;text-align:center}h1{color:#E50914;margin:0 0 12px;font-size:22px}p{color:#a1a1aa;line-height:1.7;margin:0}</style></head><body><div class="box"><h1>%s · 维护公告</h1><p>%s</p></div></body></html>`,
+				html.EscapeString(deps.Config.App.Name), html.EscapeString(deps.Config.App.Name), html.EscapeString(notice))
+			return true
+		}
+
 		ssrGlobals := func(r *http.Request, extra map[string]any) map[string]any {
 			boot, _ := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
 			links, _ := deps.Community.ListFriendLinks(r.Context(), true)
@@ -2657,6 +2912,9 @@ func NewRouter(deps Dependencies) http.Handler {
 		})))
 
 		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
+			if checkMaintenance(w, r) {
+				return
+			}
 			home, err := deps.Catalog.Home(r.Context())
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -2775,6 +3033,9 @@ func NewRouter(deps Dependencies) http.Handler {
 		})
 
 		r.Get("/category/{slug}", func(w http.ResponseWriter, r *http.Request) {
+			if checkMaintenance(w, r) {
+				return
+			}
 			slug := chi.URLParam(r, "slug")
 			q := r.URL.Query()
 			year, _ := strconv.Atoi(q.Get("year"))
@@ -2783,6 +3044,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				page = 1
 			}
 			currentCat, _ := deps.Catalog.GetCategoryBySlug(r.Context(), slug)
+			if currentCat != nil && strings.TrimSpace(currentCat.JumpURL) != "" {
+				http.Redirect(w, r, strings.TrimSpace(currentCat.JumpURL), http.StatusFound)
+				return
+			}
 			list, err := deps.Catalog.ListVideos(r.Context(), catalog.VideoQuery{
 				CategorySlug: slug,
 				Genre:        q.Get("genre"),
@@ -2798,11 +3063,31 @@ func NewRouter(deps Dependencies) http.Handler {
 				return
 			}
 
+			var childCats []domain.Category
+			var parentCat *domain.Category
+			if currentCat != nil {
+				if currentCat.ParentID == 0 {
+					parentCat = currentCat
+					childCats, _ = deps.Catalog.ListChildCategories(r.Context(), currentCat.ID)
+				} else {
+					var p domain.Category
+					if err := deps.DB.WithContext(r.Context()).First(&p, currentCat.ParentID).Error; err == nil {
+						parentCat = &p
+					}
+					childCats, _ = deps.Catalog.ListChildCategories(r.Context(), currentCat.ParentID)
+				}
+			}
+
 			var filterGenres, filterRegions, filterYears any
 			if currentCat != nil && currentCat.FilterSchema != nil {
 				filterGenres = currentCat.FilterSchema["genres"]
 				filterRegions = currentCat.FilterSchema["regions"]
 				filterYears = currentCat.FilterSchema["years"]
+			}
+			if filterGenres == nil && parentCat != nil && parentCat.FilterSchema != nil {
+				filterGenres = parentCat.FilterSchema["genres"]
+				filterRegions = parentCat.FilterSchema["regions"]
+				filterYears = parentCat.FilterSchema["years"]
 			}
 			prevPage := 0
 			if page > 1 {
@@ -2816,18 +3101,35 @@ func NewRouter(deps Dependencies) http.Handler {
 			if deps.SEO != nil {
 				tpl := deps.SEO.LoadTemplates(r.Context())
 				catName := slug
+				titleTpl, kwTpl, descTpl := tpl.CategoryTitle, tpl.CategoryKeywords, tpl.CategoryDescription
 				if currentCat != nil {
 					catName = currentCat.Name
+					if strings.TrimSpace(currentCat.SEOTitle) != "" {
+						titleTpl = currentCat.SEOTitle
+					}
+					if strings.TrimSpace(currentCat.SEOKeywords) != "" {
+						kwTpl = currentCat.SEOKeywords
+					}
+					if strings.TrimSpace(currentCat.SEODescription) != "" {
+						descTpl = currentCat.SEODescription
+					}
 				}
-				pageMeta = seo.BuildPageMeta(tpl.CategoryTitle, tpl.CategoryKeywords, tpl.CategoryDescription, "", map[string]string{
+				pageMeta = seo.BuildPageMeta(titleTpl, kwTpl, descTpl, "", map[string]string{
 					"site_name": deps.Config.App.Name,
 					"category":  catName,
 				})
 			}
 
-			deps.Theme.Render(w, "pages/category.html", ssrGlobals(r, map[string]any{
+			tplFile := "pages/category.html"
+			if currentCat != nil && currentCat.TplList != "" && deps.Theme.HasTemplate(currentCat.TplList) {
+				tplFile = currentCat.TplList
+			}
+
+			deps.Theme.Render(w, tplFile, ssrGlobals(r, map[string]any{
 				"category_slug":    slug,
 				"current_category": currentCat,
+				"parent_category":  parentCat,
+				"child_cats":       childCats,
 				"filter_genres":    filterGenres,
 				"filter_regions":   filterRegions,
 				"filter_years":     filterYears,
@@ -2914,6 +3216,9 @@ func NewRouter(deps Dependencies) http.Handler {
 		})
 
 		r.Get("/video/{slug}", func(w http.ResponseWriter, r *http.Request) {
+			if checkMaintenance(w, r) {
+				return
+			}
 			slug := chi.URLParam(r, "slug")
 			detail, err := deps.Catalog.GetVideoDetail(r.Context(), slug)
 			if err != nil {
@@ -2942,7 +3247,11 @@ func NewRouter(deps Dependencies) http.Handler {
 					"synopsis":  detail.Video.Synopsis,
 				})
 			}
-			deps.Theme.Render(w, "pages/detail.html", ssrGlobals(r, map[string]any{
+			tplFile := "pages/detail.html"
+			if detail.Video.Category != nil && detail.Video.Category.TplDetail != "" && deps.Theme.HasTemplate(detail.Video.Category.TplDetail) {
+				tplFile = detail.Video.Category.TplDetail
+			}
+			deps.Theme.Render(w, tplFile, ssrGlobals(r, map[string]any{
 				"detail":   detail,
 				"json_ld":  seo.VideoJSONLD(requestBaseURL(r), detail),
 				"seo_meta": pageMeta,
@@ -2950,6 +3259,9 @@ func NewRouter(deps Dependencies) http.Handler {
 		})
 
 		r.Get("/play/{episodeID}", func(w http.ResponseWriter, r *http.Request) {
+			if checkMaintenance(w, r) {
+				return
+			}
 			epID, ok := parseIDParam(r, "episodeID")
 			if !ok {
 				http.NotFound(w, r)
@@ -2982,7 +3294,11 @@ func NewRouter(deps Dependencies) http.Handler {
 					})
 				}
 			}
-			deps.Theme.Render(w, "pages/play.html", ssrGlobals(r, map[string]any{
+			tplFile := "pages/play.html"
+			if detail != nil && detail.Video.Category != nil && detail.Video.Category.TplPlay != "" && deps.Theme.HasTemplate(detail.Video.Category.TplPlay) {
+				tplFile = detail.Video.Category.TplPlay
+			}
+			deps.Theme.Render(w, tplFile, ssrGlobals(r, map[string]any{
 				"manifest":     manifest,
 				"vip_blocked":  vipBlocked,
 				"tvod_blocked": tvodBlocked,
