@@ -83,6 +83,14 @@ func AutoMigrate(db *gorm.DB) error {
 		&domain.RedeemCard{},
 		&domain.AdSlot{},
 		&domain.AuditLog{},
+		&domain.Topic{},
+		&domain.TopicVideo{},
+		&domain.SearchKeyword{},
+		&domain.Order{},
+		&domain.UserPurchase{},
+		&domain.UserCheckin{},
+		&domain.Referral{},
+		&domain.LinkHealthCheck{},
 	)
 }
 

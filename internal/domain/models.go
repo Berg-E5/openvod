@@ -131,6 +131,8 @@ type Video struct {
 	SEODescription  string         `gorm:"column:seo_description;type:text" json:"seo_description"`
 	Status          int16          `gorm:"not null;default:1;index:idx_videos_filter" json:"status"`
 	IsFeatured      bool           `gorm:"not null;default:false" json:"is_featured"`
+	ScheduleWeekday int16          `gorm:"column:schedule_weekday;not null;default:0;index" json:"schedule_weekday"` // 0=none 1=Mon..7=Sun
+	TVODPriceCents  int            `gorm:"column:tvod_price_cents;not null;default:0" json:"tvod_price_cents"`
 	PublishedAt     time.Time      `json:"published_at"`
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
@@ -290,6 +292,8 @@ type User struct {
 	Points       int        `gorm:"column:points;not null;default:0" json:"points"`
 	TOTPSecret   string     `gorm:"column:totp_secret;size:255;not null;default:''" json:"-"`
 	TOTPEnabled  bool       `gorm:"column:totp_enabled;not null;default:false" json:"totp_enabled"`
+	InviteCode   string     `gorm:"column:invite_code;size:32;not null;default:'';index" json:"invite_code"`
+	InvitedBy    *int64     `gorm:"column:invited_by" json:"invited_by,omitempty"`
 	Status       int16      `gorm:"column:status;not null;default:1" json:"status"`
 	LastLoginAt  *time.Time `gorm:"column:last_login_at" json:"last_login_at,omitempty"`
 	LastLoginIP  string     `gorm:"column:last_login_ip;size:64;not null;default:''" json:"last_login_ip"`
@@ -436,4 +440,92 @@ type AuditLog struct {
 	IP        string    `gorm:"column:ip;size:64;not null;default:''" json:"ip"`
 	Detail    string    `gorm:"column:detail;type:text;not null" json:"detail"`
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
+}
+
+// --- V1.1 Feature Models (Topics, Hot Searches, Orders/TVOD, Checkins, Referrals, Health Checks) ---
+
+type Topic struct {
+	ID          int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Slug        string    `gorm:"column:slug;size:128;not null;uniqueIndex" json:"slug"`
+	Title       string    `gorm:"column:title;size:160;not null" json:"title"`
+	SubTitle    string    `gorm:"column:sub_title;size:255;not null;default:''" json:"sub_title"`
+	CoverURL    string    `gorm:"column:cover_url;size:512;not null;default:''" json:"cover_url"`
+	Description string    `gorm:"column:description;type:text;not null" json:"description"`
+	SortOrder   int       `gorm:"column:sort_order;not null;default:0" json:"sort_order"`
+	IsVisible   bool      `gorm:"column:is_visible;not null;default:true" json:"is_visible"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type TopicVideo struct {
+	TopicID   int64 `gorm:"column:topic_id;primaryKey" json:"topic_id"`
+	VideoID   int64 `gorm:"column:video_id;primaryKey;index" json:"video_id"`
+	SortOrder int   `gorm:"column:sort_order;not null;default:0" json:"sort_order"`
+}
+
+type SearchKeyword struct {
+	ID             int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Keyword        string    `gorm:"column:keyword;size:128;not null;uniqueIndex" json:"keyword"`
+	HitCount       int64     `gorm:"column:hit_count;not null;default:1;index" json:"hit_count"`
+	LastResults    int64     `gorm:"column:last_results;not null;default:0" json:"last_results"`
+	LastSearchedAt time.Time `gorm:"column:last_searched_at" json:"last_searched_at"`
+}
+
+type Order struct {
+	ID          int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	OrderNo     string     `gorm:"column:order_no;size:64;not null;uniqueIndex" json:"order_no"`
+	UserID      int64      `gorm:"column:user_id;not null;index" json:"user_id"`
+	ProductType string     `gorm:"column:product_type;size:32;not null" json:"product_type"` // vip_days | points | tvod_video
+	ProductID   int64      `gorm:"column:product_id;not null;default:0" json:"product_id"`   // video_id for tvod_video
+	ProductName string     `gorm:"column:product_name;size:160;not null" json:"product_name"`
+	Value       int        `gorm:"column:value;not null;default:0" json:"value"` // vip days or points
+	AmountCents int        `gorm:"column:amount_cents;not null;default:0" json:"amount_cents"`
+	Currency    string     `gorm:"column:currency;size:16;not null;default:'CNY'" json:"currency"`
+	Gateway     string     `gorm:"column:gateway;size:32;not null;default:'epay'" json:"gateway"` // epay | stripe | usdt | manual
+	TradeNo     string     `gorm:"column:trade_no;size:128;not null;default:''" json:"trade_no"`
+	PayURL      string     `gorm:"column:pay_url;size:512;not null;default:''" json:"pay_url"`
+	Status      string     `gorm:"column:status;size:32;not null;default:'pending';index" json:"status"` // pending | paid | cancelled
+	PaidAt      *time.Time `gorm:"column:paid_at" json:"paid_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+type UserPurchase struct {
+	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID    int64     `gorm:"column:user_id;not null;uniqueIndex:uk_up_user_video" json:"user_id"`
+	VideoID   int64     `gorm:"column:video_id;not null;uniqueIndex:uk_up_user_video" json:"video_id"`
+	OrderNo   string    `gorm:"column:order_no;size:64;not null;default:''" json:"order_no"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type UserCheckin struct {
+	ID            int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID        int64     `gorm:"column:user_id;not null;uniqueIndex:uk_uc_user_day" json:"user_id"`
+	CheckinDate   string    `gorm:"column:checkin_date;size:16;not null;uniqueIndex:uk_uc_user_day" json:"checkin_date"`
+	StreakDays    int       `gorm:"column:streak_days;not null;default:1" json:"streak_days"`
+	PointsAwarded int       `gorm:"column:points_awarded;not null;default:10" json:"points_awarded"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type Referral struct {
+	ID            int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	InviterID     int64     `gorm:"column:inviter_id;not null;index" json:"inviter_id"`
+	InviteeID     int64     `gorm:"column:invitee_id;not null;uniqueIndex" json:"invitee_id"`
+	InviteCode    string    `gorm:"column:invite_code;size:32;not null" json:"invite_code"`
+	RewardVIPDays int       `gorm:"column:reward_vip_days;not null;default:3" json:"reward_vip_days"`
+	RewardPoints  int       `gorm:"column:reward_points;not null;default:50" json:"reward_points"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type LinkHealthCheck struct {
+	ID         int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	SourceID   int64     `gorm:"column:source_id;not null;index" json:"source_id"`
+	SourceCode string    `gorm:"column:source_code;size:64;not null;default:''" json:"source_code"`
+	EpisodeID  int64     `gorm:"column:episode_id;not null;index" json:"episode_id"`
+	PlayURL    string    `gorm:"column:play_url;type:text;not null" json:"play_url"`
+	HTTPStatus int       `gorm:"column:http_status;not null;default:0" json:"http_status"`
+	LatencyMS  int       `gorm:"column:latency_ms;not null;default:0" json:"latency_ms"`
+	IsAlive    bool      `gorm:"column:is_alive;not null;default:false;index" json:"is_alive"`
+	ErrorMsg   string    `gorm:"column:error_msg;type:text;not null" json:"error_msg"`
+	CheckedAt  time.Time `gorm:"column:checked_at;index" json:"checked_at"`
 }
