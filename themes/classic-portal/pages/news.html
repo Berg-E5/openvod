@@ -1,0 +1,27 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}影视资讯与影评解说 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <div class="section-head" style="margin-bottom:20px">
+    <h1>影视资讯 · 影评与幕后解说</h1>
+  </div>
+
+  <div class="news-grid">
+    {% for a in articles %}
+    <a class="news-card" href="/news/{{ a.Slug }}">
+      {% if a.CoverURL %}
+        <div class="news-cover"><img src="{{ a.CoverURL }}" alt="{{ a.Title }}" loading="lazy" /></div>
+      {% endif %}
+      <div class="news-body">
+        <span class="badge">{{ a.Category }}</span>
+        <h2>{{ a.Title }}</h2>
+        <p class="meta">{{ a.Summary }}</p>
+        <div class="news-foot meta">{{ a.Author }} · 阅读 {{ a.Hits }}</div>
+      </div>
+    </a>
+    {% empty %}
+      <p class="empty">暂无发布的影视资讯文章。</p>
+    {% endfor %}
+  </div>
+{% endblock %}

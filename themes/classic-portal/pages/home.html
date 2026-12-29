@@ -1,0 +1,125 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+  <!-- Compact Featured Strip -->
+  {% if home.Featured %}
+  <section class="cp-spot-strip">
+    {% for v in home.Featured %}
+    {% if forloop.Counter <= 3 %}
+    <a class="cp-spot-item" href="/video/{{ v.Slug }}">
+      <img src="{{ v.BackdropURL|default:v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+      <div class="cp-spot-mask">
+        <span class="badge">{{ v.Remarks|default:"强档推荐" }}</span>
+        <strong>{{ v.Title }}</strong>
+        <small>{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }} · {% endif %}{{ v.Region|default:"热播" }}{% if v.Rating > 0 %} · ★ {{ v.Rating|floatformat:1 }}{% endif %}</small>
+      </div>
+    </a>
+    {% endif %}
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <!-- Classic 2-Column Portal Block: Left 5-Col Latest Grid + Right TOP 10 Hot Sidebar -->
+  <section class="cp-portal-block">
+    <div class="cp-main-col">
+      <div class="cp-block-head">
+        <h2><span class="cp-bar"></span>最近更新 · 热播精选</h2>
+        <div class="cp-head-links">
+          <a href="/search?sort=latest">最新</a>
+          <a href="/search?sort=hot">最热</a>
+          <a href="/search?sort=rating">高分</a>
+          <a href="/rank" class="more">全部片库 →</a>
+        </div>
+      </div>
+      <div class="cp-dense-grid">
+        {% for v in home.Latest %}
+        <a class="vod-card" href="/video/{{ v.Slug }}">
+          <div class="poster-wrap">
+            <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+            <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+            {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+          </div>
+          <h3>{{ v.Title }}</h3>
+          <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+        </a>
+        {% empty %}
+        <p class="empty">暂无影片，请登录管理后台配置采集源或上传自有片源。</p>
+        {% endfor %}
+      </div>
+    </div>
+
+    <aside class="cp-side-col">
+      <div class="cp-block-head">
+        <h3>全站热播榜 TOP 10</h3>
+        <a href="/rank" class="more">榜单 →</a>
+      </div>
+      <ol class="cp-rank-list">
+        {% for v in home.Hot %}
+        {% if forloop.Counter <= 10 %}
+        <li>
+          <a href="/video/{{ v.Slug }}">
+            <span class="cp-rnum r{{ forloop.Counter }}">{{ forloop.Counter }}</span>
+            <span class="cp-rtitle">{{ v.Title }}</span>
+            <span class="cp-rstat">{% if v.Rating > 0 %}{{ v.Rating|floatformat:1 }}分{% else %}{{ v.Remarks|default:"热播" }}{% endif %}</span>
+          </a>
+        </li>
+        {% endif %}
+        {% empty %}
+        <li class="empty">暂无热度数据</li>
+        {% endfor %}
+      </ol>
+    </aside>
+  </section>
+
+  <!-- Per-Category Classic 2-Column Portal Blocks -->
+  {% for sec in home.Sections %}
+  {% if sec.Videos %}
+  <section class="cp-portal-block">
+    <div class="cp-main-col">
+      <div class="cp-block-head">
+        <h2><span class="cp-bar"></span>{{ sec.Category.Name }}</h2>
+        <div class="cp-head-links">
+          <a href="/category/{{ sec.Category.Slug }}?sort=latest">最新</a>
+          <a href="/category/{{ sec.Category.Slug }}?sort=hot">热播</a>
+          <a href="/category/{{ sec.Category.Slug }}?sort=rating">高分</a>
+          <a href="/category/{{ sec.Category.Slug }}" class="more">更多 {{ sec.Category.Name }} →</a>
+        </div>
+      </div>
+      <div class="cp-dense-grid">
+        {% for v in sec.Videos %}
+        <a class="vod-card" href="/video/{{ v.Slug }}">
+          <div class="poster-wrap">
+            <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+            <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+            {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+          </div>
+          <h3>{{ v.Title }}</h3>
+          <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+
+    <aside class="cp-side-col">
+      <div class="cp-block-head">
+        <h3>{{ sec.Category.Name }}更新速递</h3>
+        <a href="/category/{{ sec.Category.Slug }}" class="more">全部 →</a>
+      </div>
+      <ol class="cp-rank-list">
+        {% for v in sec.Videos %}
+        {% if forloop.Counter <= 10 %}
+        <li>
+          <a href="/video/{{ v.Slug }}">
+            <span class="cp-rnum r{{ forloop.Counter }}">{{ forloop.Counter }}</span>
+            <span class="cp-rtitle">{{ v.Title }}</span>
+            <span class="cp-rstat">{{ v.Remarks|default:"HD" }}</span>
+          </a>
+        </li>
+        {% endif %}
+        {% endfor %}
+      </ol>
+    </aside>
+  </section>
+  {% endif %}
+  {% endfor %}
+{% endblock %}

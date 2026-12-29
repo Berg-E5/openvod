@@ -1,0 +1,25 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}精选影单专题 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <div class="section-head" style="margin-bottom:20px">
+    <h1>编辑精选专题影单</h1>
+  </div>
+
+  <div class="topic-grid">
+    {% for t in topics %}
+    <a class="topic-card" href="/topic/{{ t.Slug }}">
+      <div class="topic-cover" {% if t.CoverURL %}style="background-image:url('{{ t.CoverURL }}')"{% endif %}>
+        <div class="topic-overlay">
+          <span class="badge">{{ t.VideoCount }} 部佳片</span>
+          <h2>{{ t.Title }}</h2>
+          <p>{{ t.SubTitle|default:t.Description }}</p>
+        </div>
+      </div>
+    </a>
+    {% empty %}
+    <p class="empty">管理员尚未创建专题影单。</p>
+    {% endfor %}
+  </div>
+{% endblock %}

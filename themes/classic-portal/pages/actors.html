@@ -1,0 +1,63 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}明星档案与演员库 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <div class="section-head" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+    <h1>明星 / 导演档案库</h1>
+    <form action="/actors" method="get" style="display:flex;gap:8px">
+      <input type="search" name="q" value="{{ actor_q }}" placeholder="检索导演或演员姓名..." style="background:#141530;border:1px solid #2b2d56;color:#f8fafc;border-radius:8px;padding:8px 12px" />
+      <button type="submit" class="cta-btn">搜索</button>
+    </form>
+  </div>
+
+  <div class="filter-box" style="margin-bottom:20px">
+    <div class="filter-row">
+      <span class="filter-label">职业</span>
+      <div class="filter-chips">
+        <a class="chip {% if not actor_profession %}active{% endif %}" href="/actors?region={{ actor_region }}&letter={{ actor_letter }}">全部</a>
+        <a class="chip {% if actor_profession == '演员' %}active{% endif %}" href="/actors?profession=演员&region={{ actor_region }}&letter={{ actor_letter }}">演员</a>
+        <a class="chip {% if actor_profession == '导演' %}active{% endif %}" href="/actors?profession=导演&region={{ actor_region }}&letter={{ actor_letter }}">导演</a>
+      </div>
+    </div>
+    <div class="filter-row">
+      <span class="filter-label">地区</span>
+      <div class="filter-chips">
+        <a class="chip {% if not actor_region %}active{% endif %}" href="/actors?profession={{ actor_profession }}&letter={{ actor_letter }}">全部</a>
+        <a class="chip {% if actor_region == '中国' %}active{% endif %}" href="/actors?profession={{ actor_profession }}&region=中国&letter={{ actor_letter }}">中国</a>
+        <a class="chip {% if actor_region == '美国' %}active{% endif %}" href="/actors?profession={{ actor_profession }}&region=美国&letter={{ actor_letter }}">美国</a>
+        <a class="chip {% if actor_region == '日本' %}active{% endif %}" href="/actors?profession={{ actor_profession }}&region=日本&letter={{ actor_letter }}">日本</a>
+        <a class="chip {% if actor_region == '韩国' %}active{% endif %}" href="/actors?profession={{ actor_profession }}&region=韩国&letter={{ actor_letter }}">韩国</a>
+        <a class="chip {% if actor_region == '英国' %}active{% endif %}" href="/actors?profession={{ actor_profession }}&region=英国&letter={{ actor_letter }}">英国</a>
+      </div>
+    </div>
+    {% if letters %}
+    <div class="filter-row">
+      <span class="filter-label">字母</span>
+      <div class="filter-chips">
+        <a class="chip {% if not actor_letter %}active{% endif %}" href="/actors?profession={{ actor_profession }}&region={{ actor_region }}">全部</a>
+        {% for lt in letters %}
+          <a class="chip {% if actor_letter == lt %}active{% endif %}" href="/actors?profession={{ actor_profession }}&region={{ actor_region }}&letter={{ lt }}">{{ lt }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="actor-grid">
+    {% for act in actors %}
+    <a class="actor-card" href="/actor/{{ act.Name|urlencode }}">
+      <div class="actor-avatar">
+        {% if act.AvatarURL %}<img src="{{ act.AvatarURL }}" alt="{{ act.Name }}" loading="lazy" />{% endif %}
+      </div>
+      <div class="actor-info">
+        <span class="badge">{{ act.Profession|default:"演员" }}</span>
+        <h3>{{ act.Name }}</h3>
+        <p class="meta">{% if act.Region %}{{ act.Region }} · {% endif %}收录 {{ act.VideoCount }} 部{% if act.SampleWork %} · 《{{ act.SampleWork }}》{% endif %}</p>
+      </div>
+    </a>
+    {% empty %}
+      <p class="empty">暂未检索到匹配的导演或演员。</p>
+    {% endfor %}
+  </div>
+{% endblock %}
