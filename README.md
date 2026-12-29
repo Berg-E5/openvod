@@ -112,7 +112,7 @@ flowchart TD
 
 ### 方式一：Linux 生产环境一键部署（推荐）
 
-自动拉起 **PostgreSQL 16 + Redis 7 + OpenVOD 主服务（production 模式）+ 独立 Transcoder Worker**，并自动生成随机高强度数据库密码、JWT 密钥、防盗链签名密钥与随机隐藏后台入口：
+自动拉取官方多架构镜像（`ghcr.io/berg-e5/openvod:latest`，支持 `linux/amd64` 与 `linux/arm64`，低配服务器免本地编译）并拉起 **PostgreSQL 16 + Redis 7 + OpenVOD 主服务（production 模式）+ 独立 Transcoder Worker**，同时自动生成随机高强度数据库密码、JWT 密钥、防盗链签名密钥与随机隐藏后台入口：
 
 ```bash
 git clone https://github.com/Berg-E5/openvod.git

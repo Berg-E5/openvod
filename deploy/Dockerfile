@@ -21,7 +21,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 # Stage 3: Minimal non-root runtime image with FFmpeg & Healthcheck
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata ffmpeg wget \
-    && addgroup -S openvod && adduser -S -G openvod openvod
+    && addgroup -g 10001 -S openvod && adduser -u 10001 -S -G openvod openvod
 WORKDIR /app
 COPY --from=go-builder /out/openvod-server /usr/local/bin/openvod-server
 COPY --from=go-builder /out/openvod-transcoder /usr/local/bin/openvod-transcoder

@@ -1,5 +1,6 @@
 services:
   openvod:
+    image: ${OPENVOD_IMAGE:-ghcr.io/berg-e5/openvod:latest}
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -19,9 +20,9 @@ services:
       OPENVOD_PLAY_SIGN_SECRET: "${OPENVOD_PLAY_SIGN_SECRET:-change-me-play-secret}"
     volumes:
       - openvod_data:/app/data
-      - ../themes:/app/themes
-      - ../plugins:/app/plugins
-      - ../store:/app/store
+      - openvod_themes:/app/themes
+      - openvod_plugins:/app/plugins
+      - openvod_store:/app/store
     depends_on:
       postgres:
         condition: service_healthy
@@ -29,6 +30,7 @@ services:
         condition: service_started
 
   transcoder:
+    image: ${OPENVOD_IMAGE:-ghcr.io/berg-e5/openvod:latest}
     build:
       context: ..
       dockerfile: deploy/Dockerfile
@@ -101,6 +103,9 @@ services:
 
 volumes:
   openvod_data:
+  openvod_themes:
+  openvod_plugins:
+  openvod_store:
   pg_data:
   redis_data:
   caddy_data:
