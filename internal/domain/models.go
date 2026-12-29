@@ -529,3 +529,72 @@ type LinkHealthCheck struct {
 	ErrorMsg   string    `gorm:"column:error_msg;type:text;not null" json:"error_msg"`
 	CheckedAt  time.Time `gorm:"column:checked_at;index" json:"checked_at"`
 }
+
+// --- V1.2 MacCMS Parity & Webmaster Pro Models (Downloads, Articles/News, Reports, Guestbook, Friend Links) ---
+
+type VideoDownload struct {
+	ID          int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	VideoID     int64     `gorm:"column:video_id;not null;index" json:"video_id"`
+	Provider    string    `gorm:"column:provider;size:64;not null;default:'quark'" json:"provider"` // quark | baidu | aliyun | magnet | direct
+	Title       string    `gorm:"column:title;size:160;not null" json:"title"`
+	DownloadURL string    `gorm:"column:download_url;type:text;not null" json:"download_url"`
+	ExtractCode string    `gorm:"column:extract_code;size:32;not null;default:''" json:"extract_code"`
+	FileSize    string    `gorm:"column:file_size;size:32;not null;default:''" json:"file_size"`
+	SortOrder   int       `gorm:"column:sort_order;not null;default:0" json:"sort_order"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type Article struct {
+	ID             int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Slug           string    `gorm:"column:slug;size:160;not null;uniqueIndex" json:"slug"`
+	Title          string    `gorm:"column:title;size:255;not null" json:"title"`
+	Category       string    `gorm:"column:category;size:64;not null;default:'影视资讯';index" json:"category"`
+	CoverURL       string    `gorm:"column:cover_url;size:512;not null;default:''" json:"cover_url"`
+	Summary        string    `gorm:"column:summary;type:text;not null" json:"summary"`
+	ContentHTML    string    `gorm:"column:content_html;type:text;not null" json:"content_html"`
+	Author         string    `gorm:"column:author;size:64;not null;default:'编辑部'" json:"author"`
+	RelatedVideoID *int64    `gorm:"column:related_video_id;index" json:"related_video_id,omitempty"`
+	Hits           int64     `gorm:"column:hits;not null;default:0" json:"hits"`
+	Status         int16     `gorm:"column:status;not null;default:1;index" json:"status"` // 0:draft 1:published
+	PublishedAt    time.Time `gorm:"column:published_at;index" json:"published_at"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type VideoReport struct {
+	ID          int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	VideoID     int64      `gorm:"column:video_id;not null;index" json:"video_id"`
+	EpisodeID   int64      `gorm:"column:episode_id;not null;default:0" json:"episode_id"`
+	VideoTitle  string     `gorm:"column:video_title;size:255;not null;default:''" json:"video_title"`
+	SourceCode  string     `gorm:"column:source_code;size:64;not null;default:''" json:"source_code"`
+	Reason      string     `gorm:"column:reason;size:64;not null" json:"reason"` // cannot_play | wrong_episode | bad_quality | subtitle_error | other
+	Detail      string     `gorm:"column:detail;type:text;not null" json:"detail"`
+	ReporterIP  string     `gorm:"column:reporter_ip;size:64;not null;default:''" json:"reporter_ip"`
+	Status      string     `gorm:"column:status;size:32;not null;default:'open';index" json:"status"` // open | resolved | ignored
+	AdminNote   string     `gorm:"column:admin_note;type:text;not null" json:"admin_note"`
+	ResolvedAt  *time.Time `gorm:"column:resolved_at" json:"resolved_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+type Guestbook struct {
+	ID         int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID     *int64     `gorm:"column:user_id" json:"user_id,omitempty"`
+	AuthorName string     `gorm:"column:author_name;size:64;not null;default:'匿名影迷'" json:"author_name"`
+	Category   string     `gorm:"column:category;size:32;not null;default:'request'" json:"category"` // request(求片) | feedback(建议)
+	Content    string     `gorm:"column:content;type:text;not null" json:"content"`
+	AdminReply string     `gorm:"column:admin_reply;type:text;not null" json:"admin_reply"`
+	Status     string     `gorm:"column:status;size:32;not null;default:'open';index" json:"status"` // open | fulfilled | replied
+	IPHash     string     `gorm:"column:ip_hash;size:64;not null;default:''" json:"-"`
+	RepliedAt  *time.Time `gorm:"column:replied_at" json:"replied_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type FriendLink struct {
+	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name      string    `gorm:"column:name;size:128;not null" json:"name"`
+	URL       string    `gorm:"column:url;size:512;not null" json:"url"`
+	LogoURL   string    `gorm:"column:logo_url;size:512;not null;default:''" json:"logo_url"`
+	SortOrder int       `gorm:"column:sort_order;not null;default:0" json:"sort_order"`
+	IsEnabled bool      `gorm:"column:is_enabled;not null;default:true" json:"is_enabled"`
+	CreatedAt time.Time `json:"created_at"`
+}

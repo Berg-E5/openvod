@@ -91,6 +91,11 @@ func AutoMigrate(db *gorm.DB) error {
 		&domain.UserCheckin{},
 		&domain.Referral{},
 		&domain.LinkHealthCheck{},
+		&domain.VideoDownload{},
+		&domain.Article{},
+		&domain.VideoReport{},
+		&domain.Guestbook{},
+		&domain.FriendLink{},
 	)
 }
 
