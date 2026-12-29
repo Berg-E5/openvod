@@ -25,7 +25,7 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 
 ### 与传统影视 CMS 核心对比
 
-| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.6) |
+| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.7) |
 | :--- | :--- | :--- |
 | **管理后台与架构体验** | 传统 iframe 多框架界面，视觉陈旧 | **现代清爽浅色中后台（类 Arco / Naive UI，支持深浅切换）**：顶部 6 大一级域 + 可折叠二级栏 + 右侧滑出抽屉 + `Ctrl+K` 命令面板 + Hash 路由 + 按需懒加载 + **多管理员 RBAC (`super_admin`/`editor`)** |
 | **部署与资源占用** | 依赖 PHP-FPM + Nginx + 扩展配置 | **无 CGO 单二进制**（内嵌 Vue 3 管理后台）或 Docker Compose 一键编排，2C2G 轻松高并发 |
@@ -40,9 +40,9 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 
 ### 1. 双模前台渲染与 OLED 影院体验
 - **内置 Pongo2 SSR 模板引擎（站长主力模式）**：零编译上传 `.zip` 主题包热安装、不停机热切换；基于 `theme.json` 自动生成后台可视化外观配置表单并实时生效。
-- **官方 OLED 暗夜默认主题 (`themes/default`)**：首页轮播推荐、分类多维筛选条（类型 / 地区 / 年份 / 排序）与分页、影片详情（演职员、标签、一键追剧收藏、相关推荐、影评打分）、Artplayer 播放页（多画质切换、实时弹幕收发、片头跳过、外挂字幕、断点续播、下一集自动连播、VIP 试看倒计时拦截）。
-- **会员中心 (`/user`)**：内置登录/注册弹窗、跨端观影续播历史、我的追剧收藏夹、VIP 会员/积分卡密在线兑换。
-- **Headless Next.js 15 旗舰前台 (`apps/web-next`)**：内置 `hls.js` 播放器、弹幕发送条与全站搜索筛选页 `/browse`，与内置 SSR 共享同一套 `/api/v1/public/*` ViewModel 契约。
+- **双内置官方主题热换肤**：内置 **Cinema Dark 默认暗夜主题 (`themes/default`)** 与 **Aurora Light 清爽浅色影院 (`themes/aurora-light`)** 两套官方主题，支持后台一键零重启热切换；包含首页轮播推荐、分类多维筛选与分页、影片详情、Artplayer 播放页（多画质/弹幕/跳片头/外挂字幕/故障自动切线/VIP 试看拦截）、**PWA 渐进式安装 (`/manifest.json` + `/sw.js`)** 与 **登录/注册/邮箱找回密码** 闭环。
+- **会员中心 (`/user`)**：内置登录/注册/邮箱找回密码弹窗、跨端观影续播历史、我的追剧收藏夹、VIP 会员/积分卡密在线兑换与多周期积分升级。
+- **Headless Next.js 15 旗舰前台 (`apps/web-next`)**：完整覆盖首页、片库筛选 `/browse`、详情 `/video/[slug]`、播放器 `/play/[episodeId]`、排行榜 `/rank`、追番表 `/schedule`、专题 `/topics`、明星库 `/actors`、资讯 `/news`、求片 `/gbook` 与会员中心 `/user` 全量 14 个页面，与 Go SSR 共享同一套 `/api/v1/public/*` 契约。
 
 ### 2. MacCMS 级智能采集引擎（JSON / XML + 治理规则 + 火车头推送）
 - 原生兼容全网苹果CMS **JSON 与 XML** 标准接口规范（`?ac=list`、`?ac=detail`），支持远端分类可视化绑定与**断点续采 (`start_page` / `last_cursor`)**。
@@ -70,7 +70,7 @@ OpenVOD 内置基于 Goja JS 沙箱权限模型的**官方应用商店**，保�
 - **站长运维与容灾**：影片列表**批量操作**（批量上下架/改分类/推荐/全集 VIP/随机点击量/删除）、**多解析接口备用切换**、**播放页一键报错反馈工单**、**网盘/磁力资源下载区**（夸克/百度/阿里/磁力 + 提取码一键复制）、**TMDB 中文一键刮削**与 **8 协程并发死链巡检**。
 - **SEO 与高留存内容矩阵**：独立**影视资讯 / 解说文章 (`/news`)**、**明星 / 导演作品聚合库 (`/actors`)**、**公开求片留言板 (`/gbook`)**、**WebSocket 一起看放映厅 (`/party/{code}`)**、**追番周更日历 (`/schedule`)**、**编辑精选专题 (`/topics`)**、**页脚友情链接**、**首页防失联弹窗公告**，以及 `/robots.txt`、5000 条/片分片 `/sitemap.xml` 与 Schema.org `Movie`/`TVSeries`/`NewsArticle` JSON-LD。
 - **商业化与裂变闭环**：在线订单系统（支持易支付 MD5 校验、Stripe HMAC-SHA256 Webhook 及后台确认）、**单部付费点播 (TVOD)**、VIP 试看拦截、卡密批量生成与原子核销、可视化广告位、**每日连签积分阶梯奖励**与**邀请好友裂变送 VIP**。
-- **高并发与安全防线**：PostgreSQL 16 / MySQL 8 / SQLite 3 三端原生支持（39 张规范化表，6 套升级迁移脚本）、全站智能 Gzip 压缩、Epoch 版本化热点缓存（自动写失效 + 一键清理）、内存 / Redis 7 双模限流、一键 JSON/SQLite 热备份、多管理员 RBAC 分权、播放故障自动切线、UGC 先审后发与维护模式、管理员 **RFC 6238 TOTP 2FA** 与操作审计日志。
+- **高并发、可观测性与安全防线**：PostgreSQL 16 / MySQL 8 / SQLite 3 三端原生支持（39 张规范化表，6 套升级迁移脚本）、全站智能 Gzip 压缩、Epoch 版本化热点缓存（自动写失效 + 一键清理）、**标准 Prometheus `/metrics` 监控端点与工作台实时运行指标**、**SMTP 邮件发信服务（注册邮箱验证与找回密码）**、内存 / Redis 7 双模限流、一键 JSON/SQLite 热备份、多管理员 RBAC 分权、播放故障自动切线、UGC 先审后发与维护模式、管理员 **RFC 6238 TOTP 2FA** 与操作审计日志。
 
 ---
 

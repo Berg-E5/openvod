@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.7.0 (2026-12-29) — 全端生态、双主题热换肤、SMTP 邮件、PWA 与 Prometheus 可观测性版
+
+全面补齐前台生态与企业级运维可观测性最后一块拼图——内置第二套清爽浅色官方主题、Headless Next.js 15 全页面补齐、SMTP 邮箱验证/找回密码、PWA 渐进式桌面安装以及标准 Prometheus `/metrics` 监控：
+
+### 1. 第二套内置官方 SSR 主题 (`themes/aurora-light`) — 开箱零重启热换肤
+- 新增 **Aurora Light 清爽浅色影院** 官方主题（明亮 `#F6F8FB` 画布 + 纯白卡片与微阴影 + `#2563EB` 靛蓝主色 + 剧照柔和微光氛围与纯黑影院播放器舞台），与 **Cinema Dark (`themes/default`)** 双官方主题并列，站长在「主题市场与配置」中一键即可零重启体验深浅双风格热切换。
+- 同步优化两套主题顶部导航防折行与大焦点轮播卡片最大高度控制，确保 1440px 与移动端视口首屏观感均衡。
+
+### 2. SMTP 邮件服务、注册邮箱验证与邮箱找回密码
+- **零依赖 Go SMTP 引擎 (`internal/infra/mailer`)**：支持隐式 TLS (465) 与 STARTTLS (587) 双模式、UTF-8 Base64 精美 HTML 邮件模板、密码加密留空保留机制。
+- **会员安全验证闭环**：新增 `POST /api/v1/auth/send-code`（6 位安全验证码，10 分钟缓存有效期）与 `POST /api/v1/auth/reset-password`；支持后台开关「注册强制邮箱验证码校验」。
+- **前台与后台全链路 UI**：SSR 主题弹窗升级为 **登录 / 注册 / 找回密码** 三栏切换（含 60 秒倒计时发码按钮）；后台「运营治理」新增专属 **SMTP 邮件** 配置与在线发送测试邮件面板（`super_admin` 权限隔离）。
+
+### 3. Prometheus `/metrics` 可观测性与工作台实时运行指标
+- 新增零依赖指标采集中心 (`internal/infra/metrics`)：通过 `GET /metrics` 暴露标准 Prometheus 文本指标（`openvod_http_requests_total`、`openvod_http_request_duration_seconds_*`、`openvod_cache_hits/misses_total`、`openvod_db_*`、`openvod_collector_jobs_total`、`openvod_transcode_jobs_total`、`openvod_health_dead_links_total`、`openvod_go_*`、`openvod_uptime_seconds`），支持可选 `OPENVOD_METRICS_TOKEN` Bearer 鉴权保护。
+- 新增 `GET /api/v1/admin/ops/metrics-summary`，并在后台工作台「系统运行环境与实时指标」卡片中直观展示实时 HTTP 请求量、平均延迟、热点缓存命中率与 Go 协程/堆内存占用。
+
+### 4. 前台 PWA 渐进式安装支持
+- 新增动态 `/manifest.json`、矢量应用图标 `/pwa-icon.svg` 与网络优先/静态资源缓存 Service Worker `/sw.js`，已接入内置双套 SSR 主题与 Next.js 前台，移动端/桌面浏览器均可一键「添加到主屏幕」以独立全屏 App 形态运行。
+
+### 5. Headless Next.js 15 前台 (`apps/web-next`) 全功能补齐
+- 将 `apps/web-next` 从 4 页骨架全面扩充至 **14 个完整 App Router 页面**，新增 `/rank`（多周期排行榜）、`/schedule`（周更追番表）、`/topics` & `/topic/[slug]`（精选专题）、`/actors` & `/actor/[name]`（明星档案库）、`/news` & `/news/[slug]`（影视资讯）、`/gbook`（求片留言板）与 `/user`（完整会员中心：登录/注册/找回密码、签到、卡密核销、积分升级 VIP、历史与收藏），并在 `next.config.ts` 中配置 `/api/v1/*` 与 PWA 端点自动反向代理。
+
+---
+
 ## v1.6.0 (2026-12-29) — 生产高并发优化、RBAC 多管理员与运维完成体版
 
 全面补齐生产级高并发承载、采集稳定性、数据安全备份、播放故障自愈与后台工程细节，打造真正的企业级可交付完成体：
