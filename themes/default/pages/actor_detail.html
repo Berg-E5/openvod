@@ -1,0 +1,47 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}{{ actor.Name }} 参演与执导作品全集 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <section class="panel-box" style="margin-bottom:24px">
+    <a href="/actors" class="meta">← 返回明星库</a>
+    <h1 style="margin:8px 0 4px">{{ actor.Name }}</h1>
+    <p class="meta">站内共收录 {{ actor.TotalWorks }} 部相关影视作品</p>
+  </section>
+
+  {% if actor.DirectedWorks %}
+  <section class="section">
+    <h2>执导作品 ({{ actor.DirectedWorks|length }})</h2>
+    <div class="vod-grid">
+      {% for v in actor.DirectedWorks %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if actor.StarredWorks %}
+  <section class="section">
+    <h2>主演 / 参演作品 ({{ actor.StarredWorks|length }})</h2>
+    <div class="vod-grid">
+      {% for v in actor.StarredWorks %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+{% endblock %}

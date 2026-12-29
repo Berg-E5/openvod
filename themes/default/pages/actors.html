@@ -1,0 +1,30 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}明星演员库 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <div class="section-head" style="margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+    <h1>明星 / 导演作品聚合库</h1>
+    <form action="/actors" method="get" style="display:flex;gap:8px">
+      <input type="search" name="q" value="{{ actor_q }}" placeholder="检索导演或演员姓名..." style="background:#141530;border:1px solid #2b2d56;color:#f8fafc;border-radius:8px;padding:8px 12px" />
+      <button type="submit" class="cta-btn">搜索</button>
+    </form>
+  </div>
+
+  <div class="actor-grid">
+    {% for act in actors %}
+    <a class="actor-card" href="/actor/{{ act.Name|urlencode }}">
+      <div class="actor-avatar">
+        {% if act.CoverURL %}<img src="{{ act.CoverURL }}" alt="{{ act.Name }}" loading="lazy" />{% endif %}
+      </div>
+      <div class="actor-info">
+        <span class="badge">{{ act.Role }}</span>
+        <h3>{{ act.Name }}</h3>
+        <p class="meta">收录 {{ act.VideoCount }} 部 · 代表作《{{ act.SampleWork }}》</p>
+      </div>
+    </a>
+    {% empty %}
+      <p class="empty">暂未检索到匹配的导演或演员。</p>
+    {% endfor %}
+  </div>
+{% endblock %}

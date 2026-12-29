@@ -25,6 +25,9 @@
         {% endfor %}
         <a href="/schedule">追番表</a>
         <a href="/topics">专题</a>
+        <a href="/news">资讯</a>
+        <a href="/actors">明星</a>
+        <a href="/gbook">求片</a>
       </nav>
       <form class="search-form" action="/search" method="get" role="search">
         <input type="search" name="q" placeholder="搜索片名、演员..." value="{{ keyword }}" aria-label="搜索影片" />
@@ -48,9 +51,41 @@
 
   <footer class="footer">
     <div class="container">
+      {% if friend_links %}
+      <div class="friend-links">
+        <span class="fl-label">友情链接：</span>
+        {% for fl in friend_links %}
+          <a href="{{ fl.URL }}" target="_blank" rel="noopener noreferrer">{{ fl.Name }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
       <p>{{ theme_settings.footer_notice }}</p>
     </div>
   </footer>
+
+  {% if site_popup and site_popup.Enabled %}
+  <div id="site-popup-modal" class="modal-mask hidden" role="dialog" aria-modal="true" data-ver="{{ site_popup.Version }}">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>{{ site_popup.Title }}</h2>
+        <button id="close-popup-x" type="button" class="icon-close" aria-label="关闭">✕</button>
+      </div>
+      <div class="popup-body">{{ site_popup.ContentHTML|safe }}</div>
+      <button id="confirm-popup-btn" type="button" class="cta-btn full" style="margin-top:14px">{{ site_popup.ButtonText|default:"我知道了" }}</button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const m = document.getElementById('site-popup-modal');
+      if (!m) return;
+      const key = 'openvod_popup_ack_' + (m.dataset.ver || 'v1');
+      if (!localStorage.getItem(key)) m.classList.remove('hidden');
+      const dismiss = () => { localStorage.setItem(key, '1'); m.classList.add('hidden'); };
+      document.getElementById('close-popup-x').addEventListener('click', dismiss);
+      document.getElementById('confirm-popup-btn').addEventListener('click', dismiss);
+    })();
+  </script>
+  {% endif %}
 
   <!-- Member Login / Register Modal -->
   <div id="member-auth-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">

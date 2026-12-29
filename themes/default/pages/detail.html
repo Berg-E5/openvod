@@ -23,10 +23,10 @@
       </div>
       {% endif %}
       {% if detail.Video.Directors %}
-      <p class="crew"><strong>导演：</strong>{% for d in detail.Video.Directors %}{{ d }}{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
+      <p class="crew"><strong>导演：</strong>{% for d in detail.Video.Directors %}<a class="actor-link" href="/actor/{{ d|urlencode }}">{{ d }}</a>{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
       {% endif %}
       {% if detail.Video.Actors %}
-      <p class="crew"><strong>主演：</strong>{% for a in detail.Video.Actors %}{{ a }}{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
+      <p class="crew"><strong>主演：</strong>{% for a in detail.Video.Actors %}<a class="actor-link" href="/actor/{{ a|urlencode }}">{{ a }}</a>{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
       {% endif %}
       <p class="synopsis">{{ detail.Video.Synopsis }}</p>
       <div class="detail-actions">
@@ -67,6 +67,28 @@
       <p class="empty">当前暂无可用播放线路。</p>
     {% endfor %}
   </section>
+
+  {% if detail.Downloads %}
+  <section class="section">
+    <h2>网盘 / 磁力资源下载</h2>
+    <div class="download-list">
+      {% for dl in detail.Downloads %}
+      <div class="download-row">
+        <div class="download-meta">
+          <span class="badge">{{ dl.Provider }}</span>
+          <strong>{{ dl.Title }}</strong>
+          {% if dl.FileSize %}<small class="meta">{{ dl.FileSize }}</small>{% endif %}
+          {% if dl.ExtractCode %}<span class="extract-pill">提取码：<code>{{ dl.ExtractCode }}</code></span>{% endif %}
+        </div>
+        <div style="display:flex;gap:8px">
+          {% if dl.ExtractCode %}<button type="button" class="ghost-btn sm-btn" onclick="navigator.clipboard?.writeText('{{ dl.ExtractCode }}');this.textContent='已复制'">复制提取码</button>{% endif %}
+          <a class="cta-btn sm-btn" href="{{ dl.DownloadURL }}" target="_blank" rel="noopener noreferrer">前往下载 ↗</a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
 
   {% if detail.Related %}
   <section class="section">

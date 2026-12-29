@@ -14,6 +14,7 @@
         <h1>{{ manifest.VideoTitle }} · {{ manifest.EpisodeTitle }}</h1>
         <span class="badge">{{ manifest.SourceName }}</span>
         <button id="start-party-btn" type="button" class="ghost-btn" style="padding:5px 12px;font-size:13px">一起看</button>
+        <button id="open-report-btn" type="button" class="ghost-btn" style="padding:5px 12px;font-size:13px">报错反馈</button>
         {% if manifest.NextEpisodeID > 0 %}
           <a class="next-ep-btn" href="/play/{{ manifest.NextEpisodeID }}">下一集 →</a>
         {% endif %}
@@ -39,6 +40,8 @@
       </div>
     </div>
 
+    <div id="parser-switch-bar" class="parser-bar hidden"></div>
+
     <form id="danmaku-form" class="danmaku-bar">
       <input id="dm-color" type="color" value="#ffffff" title="弹幕颜色" />
       <input id="dm-input" type="text" maxlength="100" placeholder="发一条友善的弹幕，回车即可实时上屏..." />
@@ -61,6 +64,27 @@
     {% endfor %}
   </section>
   {% endif %}
+
+  <!-- Playback Error Report Modal -->
+  <div id="report-modal" class="modal-mask hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>播放异常报错反馈</h2>
+        <button id="close-report-btn" type="button" class="icon-close" aria-label="关闭">✕</button>
+      </div>
+      <form id="report-form" class="auth-form">
+        <select id="rep-reason">
+          <option value="cannot_play">黑屏 / 无法播放 / 卡顿超时</option>
+          <option value="wrong_episode">集数错乱 / 放错影片</option>
+          <option value="bad_quality">画质模糊 / 音画不同步</option>
+          <option value="subtitle_error">字幕缺失或错位</option>
+          <option value="other">其他问题</option>
+        </select>
+        <textarea id="rep-detail" rows="3" placeholder="补充说明（选填，例如：第3集加载失败）"></textarea>
+        <button type="submit" class="cta-btn full">提交报错工单</button>
+      </form>
+    </div>
+  </div>
 {% endblock %}
 
 {% block scripts %}
@@ -103,8 +127,26 @@
     const pb = manifest.playback;
 
     if (pb.mode === 'iframe') {
-      document.getElementById('openvod-player').innerHTML =
-        `<iframe class="player-frame" src="${pb.iframe_url}" allowfullscreen></iframe>`;
+      const box = document.getElementById('openvod-player');
+      const parsers = [pb.iframe_url, ...(pb.fallback_parsers || [])].filter(Boolean);
+      const mountFrame = (u) => {
+        box.innerHTML = `<iframe class="player-frame" src="${u}" allowfullscreen></iframe>`;
+      };
+      mountFrame(parsers[0]);
+      const pBar = document.getElementById('parser-switch-bar');
+      if (parsers.length > 1) {
+        pBar.classList.remove('hidden');
+        pBar.innerHTML = '<span class="meta">解析线路：</span>' + parsers.map((u, idx) =>
+          `<button type="button" class="parser-pill ${idx === 0 ? 'active' : ''}" data-idx="${idx}">${idx === 0 ? '主解析' : '备用解析 ' + idx}</button>`
+        ).join('');
+        pBar.querySelectorAll('.parser-pill').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            pBar.querySelectorAll('.parser-pill').forEach((b) => b.classList.remove('active'));
+            btn.classList.add('active');
+            mountFrame(parsers[Number(btn.dataset.idx)]);
+          });
+        });
+      }
       return;
     }
 
@@ -247,6 +289,35 @@
       });
       const j = await r.json();
       if (r.ok && j.data?.url) window.location.href = j.data.url;
+    });
+  }
+
+  const repModal = document.getElementById('report-modal');
+  const openRepBtn = document.getElementById('open-report-btn');
+  if (openRepBtn && repModal) {
+    openRepBtn.addEventListener('click', () => repModal.classList.remove('hidden'));
+    document.getElementById('close-report-btn').addEventListener('click', () => repModal.classList.add('hidden'));
+    repModal.addEventListener('click', (e) => { if (e.target === repModal) repModal.classList.add('hidden'); });
+    document.getElementById('report-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const reason = document.getElementById('rep-reason').value;
+      const detail = document.getElementById('rep-detail').value.trim();
+      const r = await fetch('/api/v1/public/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          video_id: {% if manifest %}{{ manifest.VideoID }}{% else %}0{% endif %},
+          episode_id: episodeId,
+          source_code: "{% if manifest %}{{ manifest.SourceCode }}{% endif %}",
+          reason,
+          detail
+        })
+      });
+      if (r.ok) {
+        alert('感谢反馈！报错工单已送达站长后台，我们将尽快修复。');
+        repModal.classList.add('hidden');
+        document.getElementById('rep-detail').value = '';
+      }
     });
   }
 </script>
