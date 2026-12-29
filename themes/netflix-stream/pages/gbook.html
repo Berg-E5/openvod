@@ -1,0 +1,66 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}求片与站内留言板 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <section class="panel-box" style="margin-bottom:24px">
+    <h1 style="margin-top:0">求片 / 站内留言板</h1>
+    <p class="meta">找不到想看的影片？在这里告诉站长，我们补片后会在此直接回复通知！</p>
+    <form id="gbook-form" class="comment-form" style="margin-top:14px">
+      <div class="comment-form-row">
+        <input id="gb-author" type="text" maxlength="40" placeholder="你的昵称（选填）" />
+        <select id="gb-category">
+          <option value="request">求片许愿</option>
+          <option value="feedback">网站建议 / 反馈</option>
+        </select>
+      </div>
+      <textarea id="gb-content" rows="3" maxlength="600" placeholder="请填写片名、年份或建议内容..." required></textarea>
+      <button type="submit" class="cta-btn">提交求片留言</button>
+    </form>
+  </section>
+
+  <section class="section">
+    <h2>最新求片与回复</h2>
+    <div id="gbook-list" class="comment-list">
+      {% for g in entries %}
+      <div class="comment-item">
+        <div class="comment-meta">
+          <span class="badge">{% if g.Category == "request" %}求片{% else %}建议{% endif %}</span>
+          <strong>{{ g.AuthorName }}</strong>
+          {% if g.Status == "fulfilled" %}<span class="rating-pill" style="background:#059669;color:#fff">已补片</span>{% endif %}
+        </div>
+        <p>{{ g.Content }}</p>
+        {% if g.AdminReply %}
+        <div class="gbook-reply"><strong>站长回复：</strong>{{ g.AdminReply }}</div>
+        {% endif %}
+      </div>
+      {% empty %}
+      <p class="empty">还没有人求片，来发第一条吧！</p>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.getElementById('gbook-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const author_name = document.getElementById('gb-author').value.trim();
+    const category = document.getElementById('gb-category').value;
+    const content = document.getElementById('gb-content').value.trim();
+    if (!content) return;
+    const headers = { 'Content-Type': 'application/json' };
+    const tok = window.OpenVODAuth.getToken();
+    if (tok) headers.Authorization = 'Bearer ' + tok;
+    const r = await fetch('/api/v1/public/gbook', {
+      method: 'POST', headers, body: JSON.stringify({ author_name, category, content })
+    });
+    if (r.ok) {
+      window.location.reload();
+    } else {
+      const j = await r.json().catch(() => ({}));
+      alert(j.message || '提交失败');
+    }
+  });
+</script>
+{% endblock %}

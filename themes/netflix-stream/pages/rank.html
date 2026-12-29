@@ -1,0 +1,62 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}影视热播排行榜（日榜/周榜/月榜/高分榜） - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <div class="section-head" style="margin-bottom:20px">
+    <h1>全站影视热播排行榜</h1>
+    <div class="sort-tabs">
+      <a href="/rank?period=day" class="{% if period == 'day' %}active{% endif %}">今日热播榜</a>
+      <a href="/rank?period=week" class="{% if period == 'week' %}active{% endif %}">本周飙升榜</a>
+      <a href="/rank?period=month" class="{% if period == 'month' %}active{% endif %}">本月人气榜</a>
+      <a href="/rank?period=rating" class="{% if period == 'rating' %}active{% endif %}">高分口碑榜</a>
+    </div>
+  </div>
+
+  <section class="section">
+    <h2>全站总榜 Top {{ rankings.Overall|length }}</h2>
+    <div class="vod-grid">
+      {% for v in rankings.Overall %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="rank-badge rank-{{ forloop.Counter }}">{{ forloop.Counter }}</span>
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+          {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">热度 {{ v.HitsTotal }}{% if v.ReleaseYear > 0 %} · {{ v.ReleaseYear }}{% endif %}</p>
+      </a>
+      {% empty %}
+      <p class="empty">暂无上榜影片</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>分频道热播榜</h2>
+    <div class="rank-columns">
+      {% for grp in rankings.ByCategory %}
+      <div class="panel-box">
+        <div class="section-head" style="margin-bottom:12px">
+          <h3 style="margin:0">{{ grp.Category.Name }}榜</h3>
+          <a href="/category/{{ grp.Category.Slug }}?sort={{ period }}" class="meta">更多 →</a>
+        </div>
+        <ol class="rank-list">
+          {% for v in grp.Videos %}
+          <li>
+            <a href="/video/{{ v.Slug }}">
+              <span class="rl-idx rank-{{ forloop.Counter }}">{{ forloop.Counter }}</span>
+              <span class="rl-title">{{ v.Title }}</span>
+              <span class="meta">{{ v.Remarks|default:v.Rating|floatformat:1 }}</span>
+            </a>
+          </li>
+          {% empty %}
+          <li class="meta">暂无数据</li>
+          {% endfor %}
+        </ol>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+{% endblock %}

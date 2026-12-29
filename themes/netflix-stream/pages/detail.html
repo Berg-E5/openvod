@@ -1,0 +1,325 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}{{ detail.Video.Title }} - {{ theme_settings.site_title }}{% endblock %}
+
+{% block head %}
+{% if json_ld %}
+<script type="application/ld+json">{{ json_ld|safe }}</script>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+  <article class="detail-hero backdrop-hero" {% if detail.Video.BackdropURL or detail.Video.PosterURL %}style="--hero-bg:url('{{ detail.Video.BackdropURL|default:detail.Video.PosterURL }}')"{% endif %}>
+    <img class="detail-poster" src="{{ detail.Video.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ detail.Video.Title }}" />
+    <div class="detail-info">
+      <div class="detail-title-row">
+        <h1>{{ detail.Video.Title }}</h1>
+        {% if detail.Video.Rating > 0 %}<span class="rating-pill">{{ detail.Video.Rating|floatformat:1 }}</span>{% endif %}
+      </div>
+      <p class="meta">{% if detail.Video.ReleaseYear > 0 %}{{ detail.Video.ReleaseYear }} · {% endif %}{{ detail.Video.Region }} · {{ detail.Video.Language }} · {{ detail.Video.Remarks }} · 热度 {{ detail.Video.HitsTotal }}</p>
+      {% if detail.Video.Genres %}
+      <div class="genre-tags">
+        {% for g in detail.Video.Genres %}<span class="genre-chip">{{ g }}</span>{% endfor %}
+      </div>
+      {% endif %}
+      {% if detail.Video.Directors %}
+      <p class="crew"><strong>导演：</strong>{% for d in detail.Video.Directors %}<a class="actor-link" href="/actor/{{ d|urlencode }}">{{ d }}</a>{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
+      {% endif %}
+      {% if detail.Video.Actors %}
+      <p class="crew"><strong>主演：</strong>{% for a in detail.Video.Actors %}<a class="actor-link" href="/actor/{{ a|urlencode }}">{{ a }}</a>{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
+      {% endif %}
+      <p class="synopsis">{{ detail.Video.Synopsis }}</p>
+      <div class="detail-actions">
+        {% if detail.PlayLines and detail.PlayLines.0.Episodes %}
+          <a class="cta-btn" href="/play/{{ detail.PlayLines.0.Episodes.0.ID }}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            立即播放
+          </a>
+          <button id="create-party-btn" type="button" class="ghost-btn" data-ep="{{ detail.PlayLines.0.Episodes.0.ID }}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            发起一起看
+          </button>
+        {% endif %}
+        {% if detail.Video.TVODPriceCents > 0 %}
+          <button id="buy-tvod-btn" type="button" class="ghost-btn tvod-btn">单部点播解锁</button>
+        {% endif %}
+        {% if detail.Video.PointsPlay > 0 %}
+          <button id="unlock-points-btn" type="button" class="ghost-btn tvod-btn">花 {{ detail.Video.PointsPlay }} 积分解锁</button>
+        {% endif %}
+        <button id="fav-toggle-btn" type="button" class="ghost-btn">收藏追剧</button>
+        <button id="vote-up-btn" type="button" class="ghost-btn">顶 (<span id="up-cnt">{{ detail.Video.UpCount }}</span>)</button>
+        <button id="vote-down-btn" type="button" class="ghost-btn">踩 (<span id="down-cnt">{{ detail.Video.DownCount }}</span>)</button>
+      </div>
+    </div>
+  </article>
+
+  {% if ads.detail_banner %}
+  <div class="ad-slot">{{ ads.detail_banner|safe }}</div>
+  {% endif %}
+
+  <section class="section">
+    <div class="section-head" style="margin-bottom:14px">
+      <h2>播放线路与选集</h2>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button id="ep-sort-toggle" type="button" class="ghost-btn sm-btn">倒序排列 ↓</button>
+      </div>
+    </div>
+    {% if detail.PlayLines %}
+    <div class="line-tabs" role="tablist">
+      {% for line in detail.PlayLines %}
+        <button type="button" class="line-tab {% if forloop.First %}active{% endif %}" data-line-idx="{{ forloop.Counter0 }}">
+          {{ line.Source.Name }} <small>({{ line.Episodes|length }}集)</small>
+        </button>
+      {% endfor %}
+    </div>
+    {% for line in detail.PlayLines %}
+    <div class="play-line line-pane {% if not forloop.First %}hidden{% endif %}" data-line-pane="{{ forloop.Counter0 }}">
+      <div class="episode-grid">
+        {% for ep in line.Episodes %}
+          <a class="ep-btn" href="/play/{{ ep.ID }}">{% if ep.IsVIP %}<span class="vip-tag">VIP</span>{% endif %}{{ ep.Title }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+    {% else %}
+      <p class="empty">当前暂无可用播放线路。</p>
+    {% endif %}
+  </section>
+
+  {% if detail.Downloads %}
+  <section class="section">
+    <h2>网盘 / 磁力资源下载</h2>
+    <div class="download-list">
+      {% for dl in detail.Downloads %}
+      <div class="download-row">
+        <div class="download-meta">
+          <span class="badge">{{ dl.Provider }}</span>
+          <strong>{{ dl.Title }}</strong>
+          {% if dl.FileSize %}<small class="meta">{{ dl.FileSize }}</small>{% endif %}
+          {% if dl.ExtractCode %}<span class="extract-pill">提取码：<code>{{ dl.ExtractCode }}</code></span>{% endif %}
+        </div>
+        <div style="display:flex;gap:8px">
+          {% if dl.ExtractCode %}<button type="button" class="ghost-btn sm-btn" onclick="navigator.clipboard?.writeText('{{ dl.ExtractCode }}');this.textContent='已复制'">复制提取码</button>{% endif %}
+          <a class="cta-btn sm-btn" href="{{ dl.DownloadURL }}" target="_blank" rel="noopener noreferrer">前往下载 ↗</a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if detail.Related %}
+  <section class="section">
+    <h2>相关推荐</h2>
+    <div class="vod-grid">
+      {% for v in detail.Related %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="section comments-box">
+    <h2>影评与讨论</h2>
+    <form id="comment-form" class="comment-form">
+      <div class="comment-form-row">
+        <input id="cmt-author" type="text" maxlength="40" placeholder="你的昵称（选填）" />
+        <select id="cmt-rating">
+          <option value="0">不评分</option>
+          <option value="10">10 分 · 神作</option>
+          <option value="8">8 分 · 推荐</option>
+          <option value="6">6 分 · 还行</option>
+          <option value="4">4 分 · 一般</option>
+        </select>
+      </div>
+      <textarea id="cmt-content" rows="3" maxlength="1000" placeholder="写下你的观影感受..."></textarea>
+      <button type="submit" class="cta-btn">发表评论</button>
+    </form>
+    <div id="comment-list" class="comment-list"></div>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const videoId = {{ detail.Video.ID }};
+  const favBtn = document.getElementById('fav-toggle-btn');
+  let isFav = false;
+
+  async function syncFavState() {
+    const tok = window.OpenVODAuth.getToken();
+    if (!tok) return;
+    try {
+      const r = await fetch('/api/v1/me/favorites', { headers: { Authorization: 'Bearer ' + tok } });
+      if (!r.ok) return;
+      const items = (await r.json()).data.items || [];
+      isFav = items.some((it) => it.video_id === videoId);
+      favBtn.textContent = isFav ? '已收藏追剧' : '收藏追剧';
+      favBtn.classList.toggle('active-fav', isFav);
+    } catch {}
+  }
+
+  favBtn.addEventListener('click', async () => {
+    const tok = window.OpenVODAuth.getToken();
+    if (!tok) {
+      window.OpenVODAuth.openModal('login');
+      return;
+    }
+    const method = isFav ? 'DELETE' : 'POST';
+    const r = await fetch('/api/v1/me/favorites/' + videoId, { method, headers: { Authorization: 'Bearer ' + tok } });
+    if (r.ok) syncFavState();
+  });
+
+  async function loadComments() {
+    const listEl = document.getElementById('comment-list');
+    try {
+      const res = await fetch('/api/v1/public/comments?video_id=' + videoId);
+      const json = await res.json();
+      const items = json.data?.items || [];
+      if (!items.length) {
+        listEl.innerHTML = '<p class="empty">暂无影评，来抢沙发吧！</p>';
+        return;
+      }
+      listEl.innerHTML = items.map((c) => `
+        <div class="comment-item">
+          <div class="comment-meta">
+            <strong>${c.author_name || '影迷'}</strong>
+            ${c.rating > 0 ? `<span class="rating-pill">${c.rating} 分</span>` : ''}
+            <span>${new Date(c.created_at).toLocaleString()}</span>
+          </div>
+          <p>${c.content}</p>
+        </div>
+      `).join('');
+    } catch {}
+  }
+
+  document.getElementById('comment-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const author_name = document.getElementById('cmt-author').value.trim();
+    const rating = Number(document.getElementById('cmt-rating').value || 0);
+    const content = document.getElementById('cmt-content').value.trim();
+    if (!content) return;
+    const headers = { 'Content-Type': 'application/json' };
+    const tok = window.OpenVODAuth.getToken();
+    if (tok) headers.Authorization = 'Bearer ' + tok;
+    const res = await fetch('/api/v1/public/comments', {
+      method: 'POST', headers,
+      body: JSON.stringify({ video_id: videoId, author_name, rating, content })
+    });
+    const j = await res.json().catch(() => null);
+    if (res.ok && j && j.code === 0) {
+      document.getElementById('cmt-content').value = '';
+      if (j.data && j.data.status === 0) {
+        alert('评论已提交，等待管理员审核通过后展示！');
+      } else {
+        loadComments();
+      }
+    } else {
+      alert((j && j.message) || '发表评论失败');
+    }
+  });
+
+  window.addEventListener('openvod:auth-changed', syncFavState);
+  syncFavState();
+  loadComments();
+
+  const partyBtn = document.getElementById('create-party-btn');
+  if (partyBtn) {
+    partyBtn.addEventListener('click', async () => {
+      const epId = Number(partyBtn.dataset.ep || 0);
+      if (!epId) return;
+      const headers = { 'Content-Type': 'application/json' };
+      const tok = window.OpenVODAuth.getToken();
+      if (tok) headers.Authorization = 'Bearer ' + tok;
+      const res = await fetch('/api/v1/public/watchparty/rooms', {
+        method: 'POST', headers, body: JSON.stringify({ episode_id: epId })
+      });
+      const j = await res.json();
+      if (res.ok && j.data?.url) {
+        window.location.href = j.data.url;
+      }
+    });
+  }
+
+  const buyTvodBtn = document.getElementById('buy-tvod-btn');
+  if (buyTvodBtn) {
+    buyTvodBtn.addEventListener('click', async () => {
+      const tok = window.OpenVODAuth.getToken();
+      if (!tok) { window.OpenVODAuth.openModal('login'); return; }
+      const res = await fetch('/api/v1/me/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: JSON.stringify({ product_type: 'tvod_video', product_id: videoId, gateway: 'epay', return_url: window.location.href })
+      });
+      const j = await res.json();
+      if (res.ok && j.data) {
+        if (j.data.pay_url) { window.location.href = j.data.pay_url; }
+        else { alert('已创建点播订单 ' + j.data.order_no + '，请在个人中心完成支付确认。'); window.location.href = '/user'; }
+      } else {
+        alert(j.message || '下单失败');
+      }
+    });
+  }
+
+  // V1.3: Line Tab Switcher, Episode Asc/Desc Reverse, Up/Down Votes & Point Unlock
+  document.querySelectorAll('.line-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const idx = tab.dataset.lineIdx;
+      document.querySelectorAll('.line-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.line-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.linePane !== idx));
+    });
+  });
+
+  const sortBtn = document.getElementById('ep-sort-toggle');
+  if (sortBtn) {
+    let desc = false;
+    sortBtn.addEventListener('click', () => {
+      desc = !desc;
+      sortBtn.textContent = desc ? '正序排列 ↑' : '倒序排列 ↓';
+      document.querySelectorAll('.episode-grid').forEach((grid) => {
+        const items = Array.from(grid.children).reverse();
+        grid.innerHTML = '';
+        items.forEach((el) => grid.appendChild(el));
+      });
+    });
+  }
+
+  async function sendVote(dir) {
+    const r = await fetch('/api/v1/public/videos/' + videoId + '/vote', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir })
+    });
+    if (r.ok) {
+      const j = await r.json();
+      document.getElementById('up-cnt').textContent = j.data.up_count;
+      document.getElementById('down-cnt').textContent = j.data.down_count;
+    }
+  }
+  document.getElementById('vote-up-btn')?.addEventListener('click', () => sendVote('up'));
+  document.getElementById('vote-down-btn')?.addEventListener('click', () => sendVote('down'));
+
+  const ptsBtn = document.getElementById('unlock-points-btn');
+  if (ptsBtn) {
+    ptsBtn.addEventListener('click', async () => {
+      const tok = window.OpenVODAuth.getToken();
+      if (!tok) { window.OpenVODAuth.openModal('login'); return; }
+      const r = await fetch('/api/v1/me/unlock-points/' + videoId, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + tok }
+      });
+      const j = await r.json();
+      if (r.ok && j.code === 0) {
+        alert(`积分解锁成功！剩余积分：${j.data.balance}，现在可以畅看全片！`);
+        window.location.reload();
+      } else {
+        alert(j.message || '积分解锁失败');
+      }
+    });
+  }
+</script>
+{% endblock %}

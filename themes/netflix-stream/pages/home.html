@@ -1,0 +1,178 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+  {% if home.Featured %}
+  <section class="sx-billboard" id="sx-billboard">
+    {% for v in home.Featured %}
+    <div class="sx-slide {% if forloop.First %}active{% endif %}" data-slide="{{ forloop.Counter0 }}">
+      <img class="sx-bg" src="{{ v.BackdropURL|default:v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" />
+      <div class="sx-scrim"></div>
+      <div class="sx-content">
+        <div class="sx-kicker">
+          <span class="sx-pill-brand">今日巨幕精选</span>
+          {% if v.Rating > 0 %}<span class="sx-pill-score">★ {{ v.Rating|floatformat:1 }}</span>{% endif %}
+          {% if v.ReleaseYear > 0 %}<span class="sx-pill-meta">{{ v.ReleaseYear }}</span>{% endif %}
+          {% if v.Region %}<span class="sx-pill-meta">{{ v.Region }}</span>{% endif %}
+          {% if v.Remarks %}<span class="sx-pill-meta">{{ v.Remarks }}</span>{% endif %}
+        </div>
+        <h1 class="sx-title">{{ v.Title }}</h1>
+        <p class="sx-desc">{{ v.Synopsis|default:v.SubTitle|default:"高画质沉浸式影院播放体验，支持多线路极速切换与实时弹幕互动。" }}</p>
+        <div class="sx-actions">
+          <a href="/video/{{ v.Slug }}" class="sx-btn-play">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            立即观看
+          </a>
+          <a href="/video/{{ v.Slug }}" class="sx-btn-info">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            影片详情
+          </a>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+
+    {% if home.Featured|length > 1 %}
+    <div class="sx-thumbs" role="tablist" aria-label="焦点推荐切换">
+      {% for v in home.Featured %}
+      <button type="button" class="sx-thumb {% if forloop.First %}active{% endif %}" data-goto="{{ forloop.Counter0 }}" aria-label="{{ v.Title }}">
+        <img src="{{ v.BackdropURL|default:v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" />
+        <span>{{ v.Title }}</span>
+      </button>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if theme_settings.show_top10_rail and home.Hot %}
+  <section class="sx-rail-section">
+    <div class="sx-rail-head">
+      <h2>
+        <span class="sx-accent-bar"></span>
+        全站热播 TOP 10
+      </h2>
+      <a href="/rank" class="sx-more">查看完整榜单 →</a>
+    </div>
+    <div class="sx-rail-wrap">
+      <button type="button" class="sx-scroll-btn prev" data-dir="-1" aria-label="向左滚动">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="sx-rail sx-top10-rail">
+        {% for v in home.Hot %}
+        {% if forloop.Counter <= 10 %}
+        <a class="sx-top10-card" href="/video/{{ v.Slug }}">
+          <span class="sx-rank-giant" aria-hidden="true">{{ forloop.Counter }}</span>
+          <div class="sx-top10-poster">
+            <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+            {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+            <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+          </div>
+          <div class="sx-card-meta">
+            <h3>{{ v.Title }}</h3>
+            <p>{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"热播" }}</p>
+          </div>
+        </a>
+        {% endif %}
+        {% endfor %}
+      </div>
+      <button type="button" class="sx-scroll-btn next" data-dir="1" aria-label="向右滚动">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="sx-rail-section">
+    <div class="sx-rail-head">
+      <h2><span class="sx-accent-bar"></span>最新上线</h2>
+      <a href="/search?sort=latest" class="sx-more">探索片库 →</a>
+    </div>
+    {% if home.Latest %}
+    <div class="sx-rail-wrap">
+      <button type="button" class="sx-scroll-btn prev" data-dir="-1" aria-label="向左滚动">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="sx-rail">
+        {% for v in home.Latest %}
+        <a class="sx-rail-card" href="/video/{{ v.Slug }}">
+          <div class="poster-wrap">
+            <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+            <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+            {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+          </div>
+          <h3>{{ v.Title }}</h3>
+          <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+        </a>
+        {% endfor %}
+      </div>
+      <button type="button" class="sx-scroll-btn next" data-dir="1" aria-label="向右滚动">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+    </div>
+    {% else %}
+      <p class="empty">暂无影片，请登录管理后台配置采集源或上传自有片源。</p>
+    {% endif %}
+  </section>
+
+  {% for sec in home.Sections %}
+  {% if sec.Videos %}
+  <section class="sx-rail-section">
+    <div class="sx-rail-head">
+      <h2><span class="sx-accent-bar"></span>{{ sec.Category.Name }}</h2>
+      <a href="/category/{{ sec.Category.Slug }}" class="sx-more">全部 {{ sec.Category.Name }} →</a>
+    </div>
+    <div class="sx-rail-wrap">
+      <button type="button" class="sx-scroll-btn prev" data-dir="-1" aria-label="向左滚动">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="sx-rail">
+        {% for v in sec.Videos %}
+        <a class="sx-rail-card" href="/video/{{ v.Slug }}">
+          <div class="poster-wrap">
+            <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+            <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+            {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+          </div>
+          <h3>{{ v.Title }}</h3>
+          <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+        </a>
+        {% endfor %}
+      </div>
+      <button type="button" class="sx-scroll-btn next" data-dir="1" aria-label="向右滚动">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 18l6-6-6-6"/></svg>
+      </button>
+    </div>
+  </section>
+  {% endif %}
+  {% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const slides = document.querySelectorAll('#sx-billboard .sx-slide');
+    const thumbs = document.querySelectorAll('#sx-billboard .sx-thumb');
+    let idx = 0;
+    function go(i) {
+      if (!slides.length) return;
+      idx = (i + slides.length) % slides.length;
+      slides.forEach((s, k) => s.classList.toggle('active', k === idx));
+      thumbs.forEach((t, k) => t.classList.toggle('active', k === idx));
+    }
+    thumbs.forEach((t) => t.addEventListener('click', () => go(Number(t.dataset.goto || 0))));
+    if (slides.length > 1) {
+      setInterval(() => go(idx + 1), 6500);
+    }
+
+    document.querySelectorAll('.sx-rail-wrap').forEach((wrap) => {
+      const rail = wrap.querySelector('.sx-rail');
+      wrap.querySelectorAll('.sx-scroll-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const dir = Number(btn.dataset.dir || 1);
+          rail.scrollBy({ left: dir * Math.max(420, rail.clientWidth * 0.78), behavior: 'smooth' });
+        });
+      });
+    });
+  })();
+</script>
+{% endblock %}

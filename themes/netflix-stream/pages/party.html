@@ -1,0 +1,140 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}一起看放映厅 {{ room.Code }} · {{ room.VideoTitle }} - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <div class="party-header">
+    <div>
+      <span class="badge">一起看放映厅 #{{ room.Code }}</span>
+      <h1 style="margin:6px 0 0;font-size:20px">{{ room.VideoTitle }} · {{ room.EpisodeTitle }}</h1>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center">
+      <span id="party-members" class="meta">在线 1 人</span>
+      <button id="copy-party-url" type="button" class="cta-btn">复制邀请链接</button>
+    </div>
+  </div>
+
+  <div class="party-layout">
+    <div class="party-player-col">
+      <div id="party-player" class="player-box"></div>
+      <p id="party-sync-status" class="meta" style="margin-top:8px">正在连接 WebSocket 实时同步服务...</p>
+    </div>
+
+    <aside class="party-chat-col">
+      <div class="party-chat-head">放映厅实时聊天</div>
+      <div id="party-chat-log" class="party-chat-log"></div>
+      <form id="party-chat-form" class="party-chat-form">
+        <input id="party-chat-input" type="text" maxlength="200" placeholder="发送实时聊天消息..." />
+        <button type="submit" class="cta-btn">发送</button>
+      </form>
+    </aside>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/artplayer@5/dist/artplayer.js"></script>
+<script>
+  const roomCode = "{{ room.Code }}";
+  const playUrl = "{% if manifest %}{{ manifest.Playback.URL }}{% endif %}";
+  const statusEl = document.getElementById('party-sync-status');
+  const chatLog = document.getElementById('party-chat-log');
+  const membersEl = document.getElementById('party-members');
+  let suppressSync = false;
+  let art = null;
+
+  document.getElementById('copy-party-url').addEventListener('click', () => {
+    navigator.clipboard?.writeText(window.location.href);
+    document.getElementById('copy-party-url').textContent = '已复制房间链接';
+    setTimeout(() => (document.getElementById('copy-party-url').textContent = '复制邀请链接'), 1500);
+  });
+
+  function appendChat(sender, text, isSys) {
+    const div = document.createElement('div');
+    div.className = isSys ? 'chat-sys' : 'chat-msg';
+    div.innerHTML = isSys ? text : `<strong>${sender}:</strong> ${text}`;
+    chatLog.appendChild(div);
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  if (playUrl) {
+    art = new Artplayer({
+      container: '#party-player',
+      url: playUrl,
+      type: 'm3u8',
+      fullscreen: true,
+      setting: true,
+      playbackRate: true,
+      customType: {
+        m3u8: function (video, url, instance) {
+          if (window.Hls && Hls.isSupported()) {
+            const hls = new Hls();
+            hls.loadSource(url);
+            hls.attachMedia(video);
+            instance.on('destroy', () => hls.destroy());
+          } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = url;
+          }
+        }
+      }
+    });
+  }
+
+  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const nick = '影迷' + Math.floor(100 + Math.random() * 900);
+  const ws = new WebSocket(`${wsProto}//${window.location.host}/api/v1/public/watchparty/${roomCode}/ws?nick=${encodeURIComponent(nick)}`);
+
+  function sendSync(action) {
+    if (suppressSync || ws.readyState !== 1 || !art) return;
+    ws.send(JSON.stringify({
+      type: 'sync',
+      action,
+      current_time: art.currentTime || 0,
+      playback_rate: art.playbackRate || 1.0
+    }));
+  }
+
+  ws.onopen = () => {
+    statusEl.textContent = `已连接一起看同步大厅 · 你的昵称：${nick}`;
+    if (art) {
+      art.on('play', () => sendSync('play'));
+      art.on('pause', () => sendSync('pause'));
+      art.on('seek', () => sendSync('seek'));
+    }
+  };
+
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.members) {
+      membersEl.textContent = `在线 ${msg.members.length} 人 (房主: ${msg.host || '-'})`;
+    }
+    if (msg.type === 'state' || msg.type === 'sync') {
+      if (art) {
+        suppressSync = true;
+        if (Math.abs((art.currentTime || 0) - (msg.current_time || 0)) > 1.5) {
+          art.currentTime = msg.current_time || 0;
+        }
+        if (msg.playing) art.play().catch(() => {});
+        else if (msg.action === 'pause') art.pause();
+        setTimeout(() => { suppressSync = false; }, 350);
+      }
+      if (msg.type === 'sync' && msg.sender) {
+        appendChat('', `${msg.sender} 同步了播放状态 (${msg.action})`, true);
+      }
+    } else if (msg.type === 'chat') {
+      appendChat(msg.sender, msg.text, false);
+    } else if (msg.type === 'system') {
+      appendChat('', msg.text, true);
+    }
+  };
+
+  document.getElementById('party-chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('party-chat-input');
+    const txt = inp.value.trim();
+    if (!txt || ws.readyState !== 1) return;
+    ws.send(JSON.stringify({ type: 'chat', text: txt }));
+    inp.value = '';
+  });
+</script>
+{% endblock %}

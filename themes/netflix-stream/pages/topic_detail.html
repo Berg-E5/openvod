@@ -1,0 +1,27 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}{{ topic.Title }} - 精选专题 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <section class="panel-box" style="margin-bottom:24px">
+    <a href="/topics" class="meta">← 返回全部专题</a>
+    <h1 style="margin:8px 0">{{ topic.Title }}</h1>
+    {% if topic.SubTitle %}<p class="meta" style="margin-bottom:8px">{{ topic.SubTitle }}</p>{% endif %}
+    <p class="synopsis">{{ topic.Description }}</p>
+  </section>
+
+  <div class="vod-grid">
+    {% for v in videos %}
+    <a class="vod-card" href="/video/{{ v.Slug }}">
+      <div class="poster-wrap">
+        <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+        <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+      </div>
+      <h3>{{ v.Title }}</h3>
+      <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+    </a>
+    {% empty %}
+    <p class="empty">该专题下暂无影片。</p>
+    {% endfor %}
+  </div>
+{% endblock %}
