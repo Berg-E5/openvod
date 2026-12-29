@@ -102,9 +102,13 @@ export interface VideoItem {
   genres?: string[];
   remarks: string;
   rating: number;
+  hits_total?: number;
+  hits_day?: number;
+  letter?: string;
   tmdb_id?: string;
   schedule_weekday?: number;
   tvod_price_cents?: number;
+  points_play?: number;
   status: number;
   is_featured: boolean;
   locked_fields?: string[];
@@ -312,6 +316,81 @@ export interface SitePopupConfig {
   button_text: string;
 }
 
+export interface DuplicateGroupItem {
+  normalized_title: string;
+  count: number;
+  items: { id: number; title: string; slug: string; release_year: number; remarks: string; poster_url: string; hits_total: number; episode_count: number }[];
+}
+
+export interface RemotePreviewItem {
+  vod_id: number;
+  type_id: number;
+  type_name: string;
+  vod_name: string;
+  vod_remarks: string;
+  vod_year: string;
+  vod_pic: string;
+}
+
+export interface MemberGroupItem {
+  id: number;
+  code: string;
+  name: string;
+  level: number;
+  upgrade_points: number;
+  valid_days: number;
+  can_watch_vip: boolean;
+  can_download: boolean;
+  ad_free: boolean;
+  trysee_sec: number;
+  discount_pct: number;
+  is_enabled: boolean;
+}
+
+export interface PointLogItem {
+  id: number;
+  user_id: number;
+  change_amount: number;
+  balance_after: number;
+  action: string;
+  ref_id: string;
+  remark: string;
+  created_at: string;
+}
+
+export interface ActorProfileItem {
+  id: number;
+  name: string;
+  english_name: string;
+  letter: string;
+  gender: string;
+  region: string;
+  profession: string;
+  avatar_url: string;
+  birthday: string;
+  biography: string;
+  tmdb_person_id: number;
+  hits: number;
+  favorites_count: number;
+}
+
+export interface SEOTemplates {
+  home_title: string;
+  home_keywords: string;
+  home_description: string;
+  category_title: string;
+  category_keywords: string;
+  category_description: string;
+  detail_title: string;
+  detail_keywords: string;
+  detail_description: string;
+  play_title: string;
+  play_keywords: string;
+  play_description: string;
+  news_title: string;
+  actor_title: string;
+}
+
 export interface RemoteCategory {
   type_id: string;
   type_name: string;
@@ -481,10 +560,14 @@ export const adminApi = {
   deleteCategory: (id: number) => apiFetch<{ deleted: number }>(`/admin/categories/${id}`, { method: 'DELETE' }),
 
   // Videos & Episodes
-  listVideos: (q = '', page = 1) =>
-    apiFetch<{ items: VideoItem[]; pagination: { page: number; total: number; total_pages: number } }>(
-      `/admin/videos?q=${encodeURIComponent(q)}&page=${page}&page_size=20`,
-    ),
+  listVideos: (q = '', page = 1, categoryId = 0, status = '') => {
+    const params = new URLSearchParams({ q, page: String(page), page_size: '20' });
+    if (categoryId > 0) params.set('category_id', String(categoryId));
+    if (status !== '') params.set('status', status);
+    return apiFetch<{ items: VideoItem[]; pagination: { page: number; total: number; total_pages: number } }>(
+      `/admin/videos?${params.toString()}`,
+    );
+  },
   createVideo: (payload: Partial<VideoItem>) =>
     apiFetch<VideoItem>('/admin/videos', { method: 'POST', body: JSON.stringify(payload) }),
   updateVideo: (id: number, payload: Record<string, unknown>) =>
@@ -698,4 +781,44 @@ export const adminApi = {
   getSitePopup: () => apiFetch<SitePopupConfig>('/admin/site/popup'),
   saveSitePopup: (cfg: SitePopupConfig) =>
     apiFetch<SitePopupConfig>('/admin/site/popup', { method: 'PUT', body: JSON.stringify(cfg) }),
+
+  // V1.3: Deep Design APIs (Duplicate Merge, Collector Cherry-Pick/Auto-Map, Member Groups, Point Logs, Actors, SEO Templates, Ops)
+  findDuplicateVideos: () => apiFetch<{ items: DuplicateGroupItem[] }>('/admin/videos/duplicates'),
+  mergeDuplicateVideos: (keep_id: number, drop_ids: number[]) =>
+    apiFetch<{ keep_id: number; merged_videos: number; moved_episodes: number }>('/admin/videos/merge', {
+      method: 'POST',
+      body: JSON.stringify({ keep_id, drop_ids }),
+    }),
+
+  browseRemoteSource: (sourceId: number, wd = '', pg = 1) =>
+    apiFetch<{ page: number; pagecount: number; total: number; items: RemotePreviewItem[] }>(
+      `/admin/collect/sources/${sourceId}/browse?wd=${encodeURIComponent(wd)}&pg=${pg}`,
+    ),
+  cherryPickSource: (sourceId: number, ids: number[], local_category_id: number) =>
+    apiFetch<{ created: number; updated: number; skipped: number }>(`/admin/collect/sources/${sourceId}/cherry-pick`, {
+      method: 'POST',
+      body: JSON.stringify({ ids, local_category_id }),
+    }),
+  autoMapSource: (sourceId: number) =>
+    apiFetch<{ mapped_count: number; mappings: CollectMappingItem[] }>(`/admin/collect/sources/${sourceId}/auto-map`, {
+      method: 'POST',
+    }),
+
+  listMemberGroups: () => apiFetch<{ items: MemberGroupItem[] }>('/admin/member-groups'),
+  updateMemberGroup: (id: number, patch: Partial<MemberGroupItem>) =>
+    apiFetch<MemberGroupItem>(`/admin/member-groups/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),
+  listPointLogs: () => apiFetch<{ items: PointLogItem[] }>('/admin/point-logs'),
+
+  listActors: (q = '') => apiFetch<{ items: ActorProfileItem[] }>(`/admin/actors?q=${encodeURIComponent(q)}`),
+  upsertActor: (payload: Partial<ActorProfileItem>) =>
+    apiFetch<ActorProfileItem>('/admin/actors', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteActor: (id: number) => apiFetch<{ deleted: number }>(`/admin/actors/${id}`, { method: 'DELETE' }),
+  scrapeActorTMDB: (name: string, api_key = '') =>
+    apiFetch<ActorProfileItem>('/admin/actors/scrape-tmdb', { method: 'POST', body: JSON.stringify({ name, api_key }) }),
+
+  getSEOTemplates: () => apiFetch<SEOTemplates>('/admin/seo/templates'),
+  saveSEOTemplates: (tpl: SEOTemplates) =>
+    apiFetch<SEOTemplates>('/admin/seo/templates', { method: 'PUT', body: JSON.stringify(tpl) }),
+  flushHitsBuffer: () => apiFetch<{ flushed_videos: number }>('/admin/ops/flush-hits', { method: 'POST' }),
+  reindexSearch: () => apiFetch<{ indexed: number }>('/admin/ops/reindex-search', { method: 'POST' }),
 };

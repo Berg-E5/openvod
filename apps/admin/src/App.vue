@@ -4,6 +4,7 @@ import {
   adminApi,
   getToken,
   setToken,
+  type ActorProfileItem,
   type AdSlotItem,
   type AdminUser,
   type ArticleItem,
@@ -15,20 +16,25 @@ import {
   type CollectSourceItem,
   type CommentItem,
   type DashboardStats,
+  type DuplicateGroupItem,
   type EpisodeItem,
   type FriendLinkItem,
   type GuestbookItem,
   type HealthLogItem,
   type HealthReport,
   type MediaAssetItem,
+  type MemberGroupItem,
   type MigrationReport,
   type OrderItem,
   type PlayLineGroup,
   type PlaySourceItem,
   type PluginState,
+  type PointLogItem,
   type RedeemCardItem,
   type RemoteCategory,
+  type RemotePreviewItem,
   type SearchKeywordItem,
+  type SEOTemplates,
   type SetupStatus,
   type SitePopupConfig,
   type StoreAppItem,
@@ -41,7 +47,7 @@ import {
   type VideoReportItem,
 } from './api/client';
 
-type TabKey = 'dashboard' | 'videos' | 'media' | 'categories' | 'topics' | 'articles' | 'collector' | 'sources' | 'store' | 'orders' | 'cards' | 'ads' | 'feedback' | 'operations' | 'insights' | 'themes' | 'plugins' | 'comments' | 'security';
+type TabKey = 'dashboard' | 'videos' | 'duplicates' | 'media' | 'categories' | 'topics' | 'actors' | 'articles' | 'collector' | 'sources' | 'store' | 'groups' | 'orders' | 'cards' | 'ads' | 'feedback' | 'seo_ops' | 'operations' | 'insights' | 'themes' | 'plugins' | 'comments' | 'security';
 
 const setupStatus = ref<SetupStatus>({ installed: true, site_name: 'OpenVOD', admin_path: '/panel-openvod', db_driver: 'sqlite' });
 const currentUser = ref<AdminUser | null>(null);
@@ -71,6 +77,11 @@ const stats = ref<DashboardStats>({
 const categories = ref<CategoryItem[]>([]);
 const videos = ref<VideoItem[]>([]);
 const videoSearch = ref('');
+const videoPage = ref(1);
+const videoTotal = ref(0);
+const videoTotalPages = ref(1);
+const videoFilterCat = ref(0);
+const videoFilterStatus = ref('');
 const playSources = ref<PlaySourceItem[]>([]);
 const collectSources = ref<CollectSourceItem[]>([]);
 const collectLogs = ref<CollectLogItem[]>([]);
@@ -139,6 +150,27 @@ const linkForm = reactive({ name: '', url: '', sort_order: 10 });
 const sitePopup = reactive<SitePopupConfig>({ enabled: false, title: '站点防失联公告', content_html: '', version: 'v1', button_text: '我知道了' });
 const sysSettingsForm = reactive({ tmdb_api_key: '', epay_api_url: '', epay_pid: '', epay_key: '', stripe_webhook_secret: '' });
 
+// V1.3 Deep Design State: Duplicate Merge, Live Cherry-Pick Browser, Member Groups, Point Logs, Actors & SEO Templates
+const duplicateGroups = ref<DuplicateGroupItem[]>([]);
+const browseSource = ref<CollectSourceItem | null>(null);
+const browseKeyword = ref('');
+const browsePage = ref(1);
+const browseItems = ref<RemotePreviewItem[]>([]);
+const browseSelectedIds = ref<number[]>([]);
+const browseTargetCat = ref(0);
+const memberGroups = ref<MemberGroupItem[]>([]);
+const pointLogs = ref<PointLogItem[]>([]);
+const actorProfiles = ref<ActorProfileItem[]>([]);
+const actorForm = reactive({ name: '', english_name: '', letter: '', gender: '', region: '中国', profession: '演员', avatar_url: '', birthday: '', biography: '' });
+const scrapeActorName = ref('');
+const seoTemplates = reactive<SEOTemplates>({
+  home_title: '', home_keywords: '', home_description: '',
+  category_title: '', category_keywords: '', category_description: '',
+  detail_title: '', detail_keywords: '', detail_description: '',
+  play_title: '', play_keywords: '', play_description: '',
+  news_title: '', actor_title: '',
+});
+
 // Upload state (Phase 2)
 const uploadOpts = reactive({
   preset: 'auto_remux',
@@ -161,8 +193,10 @@ const videoForm = reactive({
   region: '中国大陆',
   remarks: 'HD',
   rating: 8.5,
+  letter: '',
   schedule_weekday: 0,
   tvod_price_cents: 0,
+  points_play: 0,
   synopsis: '',
   status: 1,
   is_featured: false,
@@ -301,10 +335,10 @@ async function connectTranscodeSSE() {
 
 async function refreshAll() {
   try {
-    const [d, c, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa, cr, arts, reps, gbs, fls, pop] = await Promise.all([
+    const [d, c, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa, cr, arts, reps, gbs, fls, pop, mgs, pls, acts, seoT] = await Promise.all([
       adminApi.getDashboard(),
       adminApi.listCategories(),
-      adminApi.listVideos(videoSearch.value),
+      adminApi.listVideos(videoSearch.value, videoPage.value, videoFilterCat.value, videoFilterStatus.value),
       adminApi.listPlaySources(),
       adminApi.listCollectSources(),
       adminApi.listCollectLogs(),
@@ -327,10 +361,16 @@ async function refreshAll() {
       adminApi.listGuestbook(),
       adminApi.listLinks(),
       adminApi.getSitePopup(),
+      adminApi.listMemberGroups(),
+      adminApi.listPointLogs(),
+      adminApi.listActors(),
+      adminApi.getSEOTemplates(),
     ]);
     stats.value = d;
     categories.value = c.items ?? [];
     videos.value = v.items ?? [];
+    videoTotal.value = v.pagination?.total ?? videos.value.length;
+    videoTotalPages.value = Math.max(1, v.pagination?.total_pages ?? 1);
     playSources.value = ps.items ?? [];
     collectSources.value = cs.items ?? [];
     collectLogs.value = cl.items ?? [];
@@ -365,7 +405,164 @@ async function refreshAll() {
     guestbooks.value = gbs.items ?? [];
     friendLinks.value = fls.items ?? [];
     Object.assign(sitePopup, pop);
+    memberGroups.value = mgs.items ?? [];
+    pointLogs.value = pls.items ?? [];
+    actorProfiles.value = acts.items ?? [];
+    Object.assign(seoTemplates, seoT);
     if (!batchCategoryId.value && categories.value.length) batchCategoryId.value = categories.value[0].id;
+    if (!browseTargetCat.value && categories.value.length) browseTargetCat.value = categories.value[0].id;
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// --- V1.3 Deep Design Actions ---
+async function changeVideoPage(nextPage: number) {
+  videoPage.value = Math.max(1, Math.min(videoTotalPages.value, nextPage));
+  await refreshAll();
+}
+
+async function scanDuplicates() {
+  try {
+    const res = await adminApi.findDuplicateVideos();
+    duplicateGroups.value = res.items ?? [];
+    flash(duplicateGroups.value.length ? `扫描发现 ${duplicateGroups.value.length} 组重名影片` : '太棒了，当前片库未发现重名重复影片');
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function mergeDupGroup(grp: DuplicateGroupItem, keepId: number) {
+  const dropIds = grp.items.filter((i) => i.id !== keepId).map((i) => i.id);
+  if (!dropIds.length) return;
+  try {
+    const rep = await adminApi.mergeDuplicateVideos(keepId, dropIds);
+    flash(`已无损合并 ${rep.merged_videos} 部重复影片，迁移 ${rep.moved_episodes} 条剧集至 #${rep.keep_id}`);
+    await scanDuplicates();
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function openBrowseSource(src: CollectSourceItem) {
+  browseSource.value = src;
+  browseKeyword.value = '';
+  browsePage.value = 1;
+  browseSelectedIds.value = [];
+  await searchBrowseSource();
+}
+
+async function searchBrowseSource() {
+  if (!browseSource.value) return;
+  try {
+    const res = await adminApi.browseRemoteSource(browseSource.value.id, browseKeyword.value, browsePage.value);
+    browseItems.value = res.items ?? [];
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function cherryPickSelected() {
+  if (!browseSource.value || !browseSelectedIds.value.length) {
+    fail('请勾选至少一部影片');
+    return;
+  }
+  try {
+    const rep = await adminApi.cherryPickSource(browseSource.value.id, browseSelectedIds.value, browseTargetCat.value);
+    flash(`精准补片完成：新增 ${rep.created} 部，更新 ${rep.updated} 部，跳过 ${rep.skipped} 部`);
+    browseSelectedIds.value = [];
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function autoMapCurrentSource() {
+  if (!mappingSource.value) return;
+  try {
+    const res = await adminApi.autoMapSource(mappingSource.value.id);
+    for (const m of res.mappings ?? []) {
+      mappingSelections[m.remote_type_id] = m.local_category_id;
+    }
+    flash(`智能一键匹配并保存了 ${res.mapped_count} 条分类规则！`);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveMemberGroup(g: MemberGroupItem) {
+  try {
+    await adminApi.updateMemberGroup(g.id, { ...g });
+    flash(`会员组「${g.name}」权限配置已保存`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveActorProfile() {
+  try {
+    await adminApi.upsertActor({ ...actorForm });
+    actorForm.name = '';
+    actorForm.english_name = '';
+    actorForm.avatar_url = '';
+    actorForm.biography = '';
+    flash('明星档案已保存');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function removeActorProfile(id: number) {
+  try {
+    await adminApi.deleteActor(id);
+    flash('明星档案已删除');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function scrapeActorFromTMDB() {
+  if (!scrapeActorName.value.trim()) {
+    fail('请输入要刮削的明星姓名');
+    return;
+  }
+  try {
+    const saved = await adminApi.scrapeActorTMDB(scrapeActorName.value.trim(), tmdbApiKey.value);
+    scrapeActorName.value = '';
+    flash(`TMDB 明星刮削成功：${saved.name}（${saved.region || '已入库'}）`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveSEOTemplatesConfig() {
+  try {
+    await adminApi.saveSEOTemplates({ ...seoTemplates });
+    flash('动态 SEO 变量模板已保存，全站前台已实时生效！');
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function runFlushHits() {
+  try {
+    const r = await adminApi.flushHitsBuffer();
+    flash(`点击量缓冲已立即刷盘（同步 ${r.flushed_videos} 部影片，同时完成日/周/月榜周期校验）`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function runReindexSearch() {
+  try {
+    const r = await adminApi.reindexSearch();
+    flash(`全文检索索引重建完成，共索引 ${r.indexed} 部影片`);
   } catch (err) {
     fail(err);
   }
@@ -883,8 +1080,10 @@ function openCreateVideo() {
     region: '中国大陆',
     remarks: 'HD',
     rating: 8.0,
+    letter: '',
     schedule_weekday: 0,
     tvod_price_cents: 0,
+    points_play: 0,
     synopsis: '',
     status: 1,
     is_featured: false,
@@ -904,8 +1103,10 @@ function openEditVideo(v: VideoItem) {
     region: v.region,
     remarks: v.remarks,
     rating: v.rating,
+    letter: v.letter ?? '',
     schedule_weekday: v.schedule_weekday ?? 0,
     tvod_price_cents: v.tvod_price_cents ?? 0,
+    points_play: v.points_play ?? 0,
     synopsis: v.synopsis,
     status: v.status,
     is_featured: v.is_featured,
@@ -1252,26 +1453,41 @@ onMounted(boot);
   <!-- 3. Main Admin Console -->
   <div v-else class="layout">
     <aside class="sidebar">
-      <div class="logo">OpenVOD <span>CMS v1.2</span></div>
+      <div class="logo">OpenVOD <span>CMS v1.3</span></div>
       <nav class="menu">
+        <div class="menu-group">仪表盘</div>
         <button :class="{ active: activeTab === 'dashboard' }" @click="activeTab = 'dashboard'">概览看板</button>
+
+        <div class="menu-group">内容片库</div>
         <button :class="{ active: activeTab === 'videos' }" @click="activeTab = 'videos'">影片与剧集</button>
-        <button :class="{ active: activeTab === 'media' }" @click="activeTab = 'media'">自有片源与转码</button>
         <button :class="{ active: activeTab === 'categories' }" @click="activeTab = 'categories'">分类管理</button>
         <button :class="{ active: activeTab === 'topics' }" @click="activeTab = 'topics'">专题影单</button>
+        <button :class="{ active: activeTab === 'actors' }" @click="activeTab = 'actors'">明星档案库</button>
         <button :class="{ active: activeTab === 'articles' }" @click="activeTab = 'articles'">影视资讯</button>
-        <button :class="{ active: activeTab === 'collector' }" @click="activeTab = 'collector'">MacCMS 采集</button>
-        <button :class="{ active: activeTab === 'sources' }" @click="activeTab = 'sources'">播放线路</button>
-        <button :class="{ active: activeTab === 'store' }" @click="activeTab = 'store'">应用商店</button>
-        <button :class="{ active: activeTab === 'orders' }" @click="activeTab = 'orders'">订单与财务</button>
+
+        <div class="menu-group">片源与媒资</div>
+        <button :class="{ active: activeTab === 'collector' }" @click="activeTab = 'collector'">采集与精准补片</button>
+        <button :class="{ active: activeTab === 'duplicates' }" @click="activeTab = 'duplicates'; scanDuplicates()">重名查重合并</button>
+        <button :class="{ active: activeTab === 'sources' }" @click="activeTab = 'sources'">播放线路与解析</button>
+        <button :class="{ active: activeTab === 'media' }" @click="activeTab = 'media'">自有上传与转码</button>
+        <button :class="{ active: activeTab === 'insights' }" @click="activeTab = 'insights'">死链巡检与热搜</button>
+
+        <div class="menu-group">商业与会员</div>
+        <button :class="{ active: activeTab === 'groups' }" @click="activeTab = 'groups'">会员组与积分</button>
+        <button :class="{ active: activeTab === 'orders' }" @click="activeTab = 'orders'">在线订单与财务</button>
         <button :class="{ active: activeTab === 'cards' }" @click="activeTab = 'cards'">VIP 卡密</button>
         <button :class="{ active: activeTab === 'ads' }" @click="activeTab = 'ads'">广告位管理</button>
-        <button :class="{ active: activeTab === 'feedback' }" @click="activeTab = 'feedback'">报错与求片</button>
-        <button :class="{ active: activeTab === 'operations' }" @click="activeTab = 'operations'">友链与弹窗</button>
-        <button :class="{ active: activeTab === 'insights' }" @click="activeTab = 'insights'">巡检与缺片</button>
-        <button :class="{ active: activeTab === 'themes' }" @click="activeTab = 'themes'">主题与热切换</button>
+
+        <div class="menu-group">互动与 SEO</div>
+        <button :class="{ active: activeTab === 'feedback' }" @click="activeTab = 'feedback'">报错工单与求片</button>
+        <button :class="{ active: activeTab === 'comments' }" @click="activeTab = 'comments'">影评审核</button>
+        <button :class="{ active: activeTab === 'seo_ops' }" @click="activeTab = 'seo_ops'">SEO 模板与维护</button>
+        <button :class="{ active: activeTab === 'operations' }" @click="activeTab = 'operations'">友链弹窗与密钥</button>
+
+        <div class="menu-group">生态与安全</div>
+        <button :class="{ active: activeTab === 'store' }" @click="activeTab = 'store'">官方应用商店</button>
         <button :class="{ active: activeTab === 'plugins' }" @click="activeTab = 'plugins'">Goja 插件沙箱</button>
-        <button :class="{ active: activeTab === 'comments' }" @click="activeTab = 'comments'">影评与留言</button>
+        <button :class="{ active: activeTab === 'themes' }" @click="activeTab = 'themes'">主题与热切换</button>
         <button :class="{ active: activeTab === 'security' }" @click="activeTab = 'security'; load2FASetup()">安全 2FA 与审计</button>
       </nav>
       <div class="user-box">
@@ -1311,13 +1527,22 @@ onMounted(boot);
         </div>
       </section>
 
-      <!-- Videos & Episodes (with MacCMS-grade Batch Operations & Cloud-Disk Downloads) -->
+      <!-- Videos & Episodes (with Thumbnails, Category/Status Filters, Pagination, Batch Ops & Cloud Downloads) -->
       <section v-else-if="activeTab === 'videos'">
         <div class="head-bar">
-          <h1>影片与剧集管理</h1>
+          <h1>影片与剧集管理 <small style="font-size:13px;color:#94a3b8">(共 {{ videoTotal }} 部)</small></h1>
           <div class="actions">
-            <input v-model="videoSearch" placeholder="搜索片名..." @keyup.enter="refreshAll" />
-            <button class="btn ghost" @click="refreshAll">搜索</button>
+            <select v-model.number="videoFilterCat" style="width:130px" @change="videoPage = 1; refreshAll()">
+              <option :value="0">全部分类</option>
+              <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
+            </select>
+            <select v-model="videoFilterStatus" style="width:110px" @change="videoPage = 1; refreshAll()">
+              <option value="">全部状态</option>
+              <option value="1">已上线</option>
+              <option value="0">草稿箱</option>
+            </select>
+            <input v-model="videoSearch" placeholder="搜索片名..." style="width:180px" @keyup.enter="videoPage = 1; refreshAll()" />
+            <button class="btn ghost" @click="videoPage = 1; refreshAll()">筛选</button>
             <button class="btn primary" @click="openCreateVideo">+ 新建影片</button>
           </div>
         </div>
@@ -1339,18 +1564,22 @@ onMounted(boot);
           <thead>
             <tr>
               <th style="width:34px"><input type="checkbox" style="width:auto" :checked="videos.length > 0 && selectedVideoIds.length === videos.length" @change="toggleSelectAllVideos" /></th>
-              <th>ID</th><th>片名</th><th>分类</th><th>年份/地区</th><th>备注</th><th>字段锁</th><th>操作</th>
+              <th style="width:52px">海报</th><th>ID / 片名</th><th>分类</th><th>年份/地区</th><th>热度(日/总)</th><th>状态 / 备注</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="v in videos" :key="v.id">
               <td><input v-model="selectedVideoIds" type="checkbox" :value="v.id" style="width:auto" /></td>
-              <td>{{ v.id }}</td>
-              <td><strong>{{ v.title }}</strong> <span v-if="v.is_featured" class="pill">推荐</span></td>
+              <td><img v-if="v.poster_url" class="thumb-poster" :src="v.poster_url" :alt="v.title" /></td>
+              <td>
+                <small class="muted">#{{ v.id }}</small> <strong>{{ v.title }}</strong>
+                <span v-if="v.is_featured" class="pill" style="margin-left:4px">推荐</span>
+                <span v-if="v.points_play" class="pill running" style="margin-left:4px">{{ v.points_play }}积分</span>
+              </td>
               <td>{{ v.category?.name || v.category_id }}</td>
               <td>{{ v.release_year }} · {{ v.region }}</td>
-              <td>{{ v.remarks }}</td>
-              <td><code>{{ (v.locked_fields ?? []).join(',') || '-' }}</code></td>
+              <td>{{ v.hits_day ?? 0 }} / {{ v.hits_total ?? 0 }}</td>
+              <td><span class="pill" :class="v.status === 1 ? 'completed' : 'running'">{{ v.status === 1 ? '已上线' : '草稿' }}</span> {{ v.remarks }}</td>
               <td class="ops">
                 <button class="btn ghost sm" @click="openEditVideo(v)">编辑</button>
                 <button class="btn primary sm" @click="openEpisodes(v)">剧集</button>
@@ -1360,6 +1589,38 @@ onMounted(boot);
             </tr>
           </tbody>
         </table>
+        <div class="pager-bar">
+          <span>第 {{ videoPage }} / {{ videoTotalPages }} 页 · 共 {{ videoTotal }} 条影片</span>
+          <div class="ops">
+            <button class="btn ghost sm" :disabled="videoPage <= 1" @click="changeVideoPage(videoPage - 1)">← 上一页</button>
+            <button class="btn ghost sm" :disabled="videoPage >= videoTotalPages" @click="changeVideoPage(videoPage + 1)">下一页 →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- V1.3: Duplicate Video Detector & Lossless Line Merger -->
+      <section v-else-if="activeTab === 'duplicates'">
+        <div class="head-bar">
+          <h1>重名视频排查与一键无损合并</h1>
+          <button class="btn primary" @click="scanDuplicates">重新扫描重名影片</button>
+        </div>
+        <div v-for="grp in duplicateGroups" :key="grp.normalized_title" class="panel" style="margin-bottom:14px">
+          <h3 style="margin-top:0">重名指纹：<code>{{ grp.normalized_title }}</code>（共 {{ grp.count }} 条重复记录）</h3>
+          <table class="table">
+            <thead><tr><th>ID</th><th>标题</th><th>年份 / 备注</th><th>剧集数</th><th>总热度</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="item in grp.items" :key="item.id">
+                <td>#{{ item.id }}</td>
+                <td><strong>{{ item.title }}</strong></td>
+                <td>{{ item.release_year }} · {{ item.remarks }}</td>
+                <td>{{ item.episode_count }} 集</td>
+                <td>{{ item.hits_total }}</td>
+                <td><button class="btn primary sm" @click="mergeDupGroup(grp, item.id)">保留此条并合并其余线路</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!duplicateGroups.length" class="panel muted">当前片库干净整洁，未发现重名重复影片。</p>
       </section>
 
       <!-- Phase 2: Self-Hosted Media Upload & FFmpeg Transcoder -->
@@ -1473,8 +1734,9 @@ onMounted(boot);
               <td class="mono">{{ s.api_url }}</td>
               <td><code>{{ s.cron_expr || '手动' }}</code></td>
               <td class="ops">
+                <button class="btn primary sm" @click="openBrowseSource(s)">浏览精准补片</button>
                 <button class="btn ghost sm" @click="openMappingModal(s)">绑定分类</button>
-                <button class="btn primary sm" @click="triggerCollect(s.id, 24)">采今日</button>
+                <button class="btn ghost sm" @click="triggerCollect(s.id, 24)">采今日</button>
                 <button class="btn ghost sm" @click="triggerCollect(s.id, 0)">采全量</button>
                 <button class="btn ghost sm" @click="resumeCollectFromPage(s)">断点续采</button>
                 <button class="btn danger sm" @click="removeCollectSource(s.id)">删除</button>
@@ -1872,6 +2134,117 @@ onMounted(boot);
         </table>
       </section>
 
+      <!-- V1.3: Multi-Tier Member Groups Permission Matrix & Point Ledger -->
+      <section v-else-if="activeTab === 'groups'">
+        <h1>会员组权限矩阵与全站积分账本</h1>
+        <div v-for="g in memberGroups" :key="g.id" class="panel" style="margin-bottom:14px">
+          <div class="head-bar" style="margin-bottom:10px">
+            <strong>{{ g.name }} (<code>{{ g.code }}</code> · Lv.{{ g.level }})</strong>
+            <button class="btn primary sm" @click="saveMemberGroup(g)">保存权限配置</button>
+          </div>
+          <div class="form-grid" style="grid-template-columns:repeat(4, 1fr)">
+            <label>显示名称 <input v-model="g.name" /></label>
+            <label>积分自助升级价 <input v-model.number="g.upgrade_points" type="number" min="0" /></label>
+            <label>有效期（天） <input v-model.number="g.valid_days" type="number" min="0" /></label>
+            <label>全局试看秒数 <input v-model.number="g.trysee_sec" type="number" min="0" /></label>
+            <label>TVOD 点播折扣 (%) <input v-model.number="g.discount_pct" type="number" min="10" max="100" /></label>
+          </div>
+          <div class="checks" style="margin-bottom:0">
+            <label><input v-model="g.can_watch_vip" type="checkbox" /> 畅看 VIP 剧集</label>
+            <label><input v-model="g.can_download" type="checkbox" /> 允许网盘下载</label>
+            <label><input v-model="g.ad_free" type="checkbox" /> 全站免广告</label>
+            <label><input v-model="g.is_enabled" type="checkbox" /> 启用此会员组</label>
+          </div>
+        </div>
+
+        <h3 style="margin-top:22px">全站积分收支审计明细</h3>
+        <table class="table">
+          <thead><tr><th>ID</th><th>用户ID</th><th>变动积分</th><th>余额</th><th>类型</th><th>备注</th><th>时间</th></tr></thead>
+          <tbody>
+            <tr v-for="pl in pointLogs" :key="pl.id">
+              <td>#{{ pl.id }}</td>
+              <td>UID {{ pl.user_id }}</td>
+              <td><strong :style="{ color: pl.change_amount >= 0 ? '#34d399' : '#fb7185' }">{{ pl.change_amount >= 0 ? '+' : '' }}{{ pl.change_amount }}</strong></td>
+              <td>{{ pl.balance_after }}</td>
+              <td><code>{{ pl.action }}</code></td>
+              <td>{{ pl.remark }}</td>
+              <td>{{ new Date(pl.created_at).toLocaleString() }}</td>
+            </tr>
+            <tr v-if="!pointLogs.length"><td colspan="7" class="muted">暂无积分账本记录</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- V1.3: Curated Actor Profiles & TMDB Person Scraper -->
+      <section v-else-if="activeTab === 'actors'">
+        <h1>明星档案库与 TMDB 人物一键刮削（前台 /actors）</h1>
+        <div class="panel" style="margin-bottom:16px">
+          <h3>TMDB 人物档案一键刮削（自动入库真实头像、地区、生日与中文生平）</h3>
+          <div class="inline-form" style="margin-bottom:0">
+            <input v-model="scrapeActorName" placeholder="输入明星或导演姓名（如：克里斯托弗·诺兰、梁朝伟）" />
+            <input v-model="tmdbApiKey" placeholder="TMDB API Key（留空读取系统配置）" style="max-width:260px" />
+            <button class="btn primary" @click="scrapeActorFromTMDB">TMDB 一键刮削</button>
+          </div>
+        </div>
+        <form class="panel" style="margin-bottom:20px" @submit.prevent="saveActorProfile">
+          <h3>手动录入 / 更新明星档案</h3>
+          <div class="form-grid">
+            <label>姓名 <input v-model="actorForm.name" required /></label>
+            <label>外文名 <input v-model="actorForm.english_name" /></label>
+            <label>职业 <input v-model="actorForm.profession" placeholder="演员 / 导演" /></label>
+            <label>地区 <input v-model="actorForm.region" placeholder="中国 / 美国 / 日本" /></label>
+            <label>首字母 A-Z <input v-model="actorForm.letter" maxlength="1" placeholder="如 N" /></label>
+            <label>头像 URL <input v-model="actorForm.avatar_url" /></label>
+          </div>
+          <label style="display:block;margin-top:10px">个人简介 <textarea v-model="actorForm.biography" rows="2" /></label>
+          <button class="btn primary sm" style="margin-top:10px" type="submit">保存明星档案</button>
+        </form>
+        <table class="table">
+          <thead><tr><th>头像</th><th>姓名</th><th>职业 / 地区</th><th>首字母</th><th>人气 / 收藏</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="a in actorProfiles" :key="a.id">
+              <td><img v-if="a.avatar_url" class="thumb-poster" :src="a.avatar_url" :alt="a.name" /></td>
+              <td><a :href="`/actor/${encodeURIComponent(a.name)}`" target="_blank"><strong>{{ a.name }}</strong></a><br /><small class="muted">{{ a.english_name }}</small></td>
+              <td>{{ a.profession }} · {{ a.region || '-' }}</td>
+              <td><code>{{ a.letter || '-' }}</code></td>
+              <td>{{ a.hits }} / {{ a.favorites_count }}</td>
+              <td><button class="btn danger sm" @click="removeActorProfile(a.id)">删除</button></td>
+            </tr>
+            <tr v-if="!actorProfiles.length"><td colspan="6" class="muted">暂无独立明星档案（前台仍会自动聚合影片演员表）</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- V1.3: Dynamic SEO Variable Templates & Ops Maintenance Toolbox -->
+      <section v-else-if="activeTab === 'seo_ops'">
+        <h1>动态 SEO 变量模板引擎与系统维护工具箱</h1>
+        <div class="panel" style="margin-bottom:20px">
+          <h3>运维快捷工具箱</h3>
+          <div class="ops">
+            <button class="btn primary" @click="runFlushHits">立即刷盘点击量缓冲 & 校验日/周/月榜</button>
+            <button class="btn ghost" @click="runReindexSearch">重建全站全文检索索引</button>
+            <a class="btn ghost" href="/sitemap.xml" target="_blank">查看分片 Sitemap ↗</a>
+            <a class="btn ghost" href="/robots.txt" target="_blank">查看 robots.txt ↗</a>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>全站页面 SEO 变量模板（支持变量：<code>{site_name}</code> <code>{title}</code> <code>{remarks}</code> <code>{year}</code> <code>{region}</code> <code>{category}</code> <code>{actors}</code> <code>{directors}</code> <code>{episode}</code>）</h3>
+          <div class="form-grid">
+            <label>首页 Title <input v-model="seoTemplates.home_title" /></label>
+            <label>首页 Keywords <input v-model="seoTemplates.home_keywords" /></label>
+            <label>首页 Description <input v-model="seoTemplates.home_description" /></label>
+            <label>分类片库 Title <input v-model="seoTemplates.category_title" /></label>
+            <label>详情页 Title <input v-model="seoTemplates.detail_title" /></label>
+            <label>详情页 Keywords <input v-model="seoTemplates.detail_keywords" /></label>
+            <label>详情页 Description <input v-model="seoTemplates.detail_description" /></label>
+            <label>播放页 Title <input v-model="seoTemplates.play_title" /></label>
+            <label>资讯页 Title <input v-model="seoTemplates.news_title" /></label>
+            <label>明星页 Title <input v-model="seoTemplates.actor_title" /></label>
+          </div>
+          <button class="btn primary" style="margin-top:14px" @click="saveSEOTemplatesConfig">保存 SEO 模板并热生效</button>
+        </div>
+      </section>
+
       <!-- V1.2: Movie News / SEO Articles -->
       <section v-else-if="activeTab === 'articles'">
         <h1>影视资讯与影评解说（SEO 长尾流量模块 · /news）</h1>
@@ -2048,6 +2421,8 @@ onMounted(boot);
           </select>
         </label>
         <label>单部点播价（分，0 为不单独售卖） <input v-model.number="videoForm.tvod_price_cents" type="number" min="0" /></label>
+        <label>积分点播解锁价（积分，0 为不按积分收费） <input v-model.number="videoForm.points_play" type="number" min="0" /></label>
+        <label>片名首字母索引 (A-Z / #) <input v-model="videoForm.letter" maxlength="1" placeholder="留空自动计算" /></label>
       </div>
       <div v-if="videoForm.id" class="inline-form" style="margin-top:12px">
         <input v-model="tmdbApiKey" placeholder="TMDB API Key（可选，留空读取系统配置）" />
@@ -2101,10 +2476,13 @@ onMounted(boot);
     </div>
   </div>
 
-  <!-- Modal: MacCMS Category Mapping -->
+  <!-- Modal: MacCMS Category Mapping (with Smart Auto-Map) -->
   <div v-if="mappingSource" class="modal-mask" @click.self="mappingSource = null">
     <div class="modal wide">
-      <h2>绑定远端分类 — {{ mappingSource.name }}</h2>
+      <div class="head-bar" style="margin-bottom:10px">
+        <h2>绑定远端分类 — {{ mappingSource.name }}</h2>
+        <button class="btn primary sm" @click="autoMapCurrentSource">智能一键匹配分类</button>
+      </div>
       <div class="ep-rows">
         <div v-for="rc in remoteCats" :key="rc.type_id" class="ep-row">
           <span style="min-width:160px"><code>#{{ rc.type_id }}</code> {{ rc.type_name }}</span>
@@ -2130,6 +2508,34 @@ onMounted(boot);
       <div class="actions" style="margin-top:14px">
         <button class="btn ghost" @click="configPlugin = null">取消</button>
         <button class="btn primary" @click="savePluginConfig">保存并热重载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Live Resource Station Browser & Cherry-Pick Collector -->
+  <div v-if="browseSource" class="modal-mask" @click.self="browseSource = null">
+    <div class="modal wide">
+      <h2>资源站实时预览与精准补片 — {{ browseSource.name }}</h2>
+      <div class="inline-form">
+        <input v-model="browseKeyword" placeholder="输入片名精准搜索资源站（如：沙丘）..." @keyup.enter="browsePage = 1; searchBrowseSource()" />
+        <button class="btn ghost" @click="browsePage = 1; searchBrowseSource()">检索</button>
+        <select v-model.number="browseTargetCat" style="max-width:160px">
+          <option v-for="c in categories" :key="c.id" :value="c.id">入库至：{{ c.name }}</option>
+        </select>
+        <button class="btn primary" :disabled="!browseSelectedIds.length" @click="cherryPickSelected">精准采入 ({{ browseSelectedIds.length }})</button>
+      </div>
+      <div class="ep-rows">
+        <div v-for="it in browseItems" :key="it.vod_id" class="ep-row">
+          <input v-model="browseSelectedIds" type="checkbox" :value="it.vod_id" style="width:auto" />
+          <span style="min-width:75px"><code>#{{ it.vod_id }}</code></span>
+          <strong style="flex:1">{{ it.vod_name }}</strong>
+          <span class="pill">{{ it.type_name }}</span>
+          <span class="muted">{{ it.vod_year }} · {{ it.vod_remarks }}</span>
+        </div>
+        <p v-if="!browseItems.length" class="muted">暂无检索结果，输入关键词后点击检索</p>
+      </div>
+      <div class="actions" style="margin-top:12px">
+        <button class="btn ghost" @click="browseSource = null">关闭</button>
       </div>
     </div>
   </div>

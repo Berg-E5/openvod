@@ -25,13 +25,13 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 
 ### 与传统影视 CMS 核心对比
 
-| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.2) |
+| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.3) |
 | :--- | :--- | :--- |
 | **部署与资源占用** | 依赖 PHP-FPM + Nginx + 扩展配置 | **无 CGO 单二进制**（内嵌 Vue 3 管理后台）或 Docker Compose 一键编排，2C2G 轻松高并发 |
-| **剧集与下载模型** | 超长字符串拼接（`vod_play_url` / `vod_down_url`） | **36 张规范化表**：独立剧集表 + 独立网盘下载表，支持单集 VIP、单部 TVOD、片头跳过、多字幕轨与批量运维 |
-| **采集与迁移生态** | 采集过滤/替换/断点续采/火车头接口 | **全能力对标 + 架构升级**：过滤词、广告替换、二次更新白名单、断点续采、随机初始热度、火车头推送 API + **商店一键安装苹果CMS无损迁移器 & TVBox 源接口** |
-| **前台与 SEO 矩阵** | 资讯、明星、求片、友链、防失联弹窗 | **全部内置 + 现代升级**：资讯 `/news`、明星库 `/actors`、求片板 `/gbook`、追番表 `/schedule`、专题 `/topics`、**WebSocket 一起看 `/party`**、多解析切换、报错反馈、友链与弹窗、分片 Sitemap & JSON-LD |
-| **插件与后台安全** | 装盗版插件易留 Webshell、默认后台路径易扫爆 | **Goja JS 隔离沙箱 + 官方插件商店**（权限分级 + 域名白名单 + 超时熔断）+ 生产无默认密码 + 随机后台路径 + 2FA |
+| **数据与会员权限模型** | 超长字符串拼接 + 单一权限串 | **39 张规范化表**：独立剧集/网盘/明星档案表 + **多级会员组权限矩阵**（免广告/试看秒数/点播折扣/积分自助升级）+ 完整积分收支账本 |
+| **采集与片库治理** | 采集过滤/替换/断点续采/火车头接口 | **全流程深度工作流**：资源站实时浏览精准补片、智能一键匹配分类、过滤词与广告替换、豆瓣 ID 去重、**重名影片一键无损合并**、断点续采、火车头推送 + **商店一键安装苹果CMS无损迁移器 & TVBox 源接口** |
+| **前台体验与 SEO** | 排行榜、资讯、明星、求片、SEO 变量模板 | **影院级深度交互**：剧照毛玻璃详情页、多线路 Tab + 正倒序选集、搜索实时联想、**日/周/月自动滚清排行榜 `/rank`**、A-Z 片库、明星档案库 `/actors`、资讯 `/news`、求片 `/gbook`、**WebSocket 一起看 `/party`**、**动态 SEO 变量模板引擎**、分片 Sitemap & JSON-LD |
+| **插件与后台安全** | 装盗版插件易留 Webshell、默认后台路径易扫爆 | **Goja JS 隔离沙箱 + 官方插件商店**（权限分级 + 域名白名单 + 超时熔断）+ 6 大业务域分组后台 + 生产无默认密码 + 随机后台路径 + 2FA |
 
 ---
 
@@ -195,7 +195,7 @@ openvod/
 │   └── transcoder/             # 独立 FFmpeg 转码切片 Worker 节点
 ├── internal/
 │   ├── config/                 # YAML + 环境变量配置加载
-│   ├── domain/                 # 36 张核心表跨方言 GORM 模型
+│   ├── domain/                 # 39 张核心表跨方言 GORM 模型
 │   ├── httpapi/                # Chi 路由网关、SEO、插件扩展路由与 SSE/WebSocket
 │   ├── infra/                  # 数据库(PG/MySQL/SQLite)、缓存(Memory/Redis)、存储(Local/S3)、安全(JWT/TOTP/SSRF/限流)
 │   ├── modules/                # 领域模块: catalog / playback / collector / media / scraper / seo / healthcheck / migrator / watchparty / identity / community / commerce / search
