@@ -22,6 +22,8 @@ import (
 	"github.com/Berg-E5/openvod/internal/embedfs"
 	"github.com/Berg-E5/openvod/internal/infra/cache"
 	"github.com/Berg-E5/openvod/internal/infra/database"
+	"github.com/Berg-E5/openvod/internal/infra/mailer"
+	"github.com/Berg-E5/openvod/internal/infra/metrics"
 	"github.com/Berg-E5/openvod/internal/infra/security"
 	"github.com/Berg-E5/openvod/internal/modules/catalog"
 	"github.com/Berg-E5/openvod/internal/modules/collector"
@@ -62,6 +64,8 @@ type Dependencies struct {
 	WatchParty      *watchparty.Hub
 	Theme           *theme.Engine
 	Plugins         *plugin.Manager
+	Mailer          *mailer.Service
+	Metrics         *metrics.Registry
 }
 
 func requestBaseURL(r *http.Request) string {
@@ -141,11 +145,19 @@ func parseIDParam(r *http.Request, name string) (int64, bool) {
 }
 
 func NewRouter(deps Dependencies) http.Handler {
+	if deps.Metrics == nil {
+		deps.Metrics = metrics.NewRegistry()
+	}
+	if deps.Mailer == nil && deps.DB != nil {
+		deps.Mailer = mailer.NewService(deps.DB)
+	}
+
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(deps.Metrics.Middleware)
 	r.Use(security.SecurityHeaders)
 
 	// Gzip compression for HTML/JSON/CSS/JS while bypassing streaming SSE & WebSocket endpoints
@@ -195,7 +207,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"app":     deps.Config.App.Name,
-				"version": "1.6.0",
+				"version": "1.7.0",
 				"env":     deps.Config.App.Env,
 				"ssr":     deps.Config.App.EnableSSR,
 				"db":      deps.Config.Database.Driver,
@@ -240,6 +252,42 @@ func NewRouter(deps Dependencies) http.Handler {
 
 		// --- Auth API (Protected by strict brute-force rate limit) ---
 		api.Route("/auth", func(auth chi.Router) {
+			auth.With(authRateLimit).Post("/send-code", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Email   string `json:"email"`
+					Purpose string `json:"purpose"` // register | reset_password
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json payload")
+					return
+				}
+				if req.Purpose == "" {
+					req.Purpose = "register"
+				}
+				if err := deps.Identity.SendEmailCode(r.Context(), deps.Cache, deps.Mailer, req.Email, req.Purpose); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+			})
+
+			auth.With(authRateLimit).Post("/reset-password", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Email       string `json:"email"`
+					Code        string `json:"code"`
+					NewPassword string `json:"new_password"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json payload")
+					return
+				}
+				if err := deps.Identity.ResetPasswordWithEmailCode(r.Context(), deps.Cache, req.Email, req.Code, req.NewPassword); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"reset": true})
+			})
+
 			auth.With(authRateLimit).Post("/register", func(w http.ResponseWriter, r *http.Request) {
 				if !deps.Community.GetGovernance(r.Context()).AllowRegister {
 					writeError(w, http.StatusForbidden, 40301, "站点已暂时关闭新会员注册")
@@ -249,6 +297,15 @@ func NewRouter(deps Dependencies) http.Handler {
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 					writeError(w, http.StatusBadRequest, 40001, "invalid json payload")
 					return
+				}
+				if deps.Mailer != nil {
+					sc := deps.Mailer.GetConfig(r.Context())
+					if sc.Enabled && sc.RequireVerifyOnRegister {
+						if err := deps.Identity.VerifyAndConsumeEmailCode(r.Context(), deps.Cache, req.Email, "register", req.EmailCode); err != nil {
+							writeError(w, http.StatusBadRequest, 40001, err.Error())
+							return
+						}
+					}
 				}
 				res, err := deps.Identity.Register(r.Context(), req, r.RemoteAddr)
 				if err != nil {
@@ -495,11 +552,13 @@ func NewRouter(deps Dependencies) http.Handler {
 		api.Route("/public", func(pub chi.Router) {
 			pub.Get("/bootstrap", func(w http.ResponseWriter, r *http.Request) {
 				if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, "api:bootstrap"); ok {
+					deps.Metrics.IncCacheHit()
 					w.Header().Set("Content-Type", "application/json; charset=utf-8")
 					w.Header().Set("X-OpenVOD-Cache", "HIT")
 					_, _ = w.Write([]byte(cached))
 					return
 				}
+				deps.Metrics.IncCacheMiss()
 				view, err := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
@@ -525,11 +584,13 @@ func NewRouter(deps Dependencies) http.Handler {
 
 			pub.Get("/home", func(w http.ResponseWriter, r *http.Request) {
 				if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, "api:home"); ok {
+					deps.Metrics.IncCacheHit()
 					w.Header().Set("Content-Type", "application/json; charset=utf-8")
 					w.Header().Set("X-OpenVOD-Cache", "HIT")
 					_, _ = w.Write([]byte(cached))
 					return
 				}
+				deps.Metrics.IncCacheMiss()
 				view, err := deps.Catalog.Home(r.Context())
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
@@ -951,11 +1012,13 @@ func NewRouter(deps Dependencies) http.Handler {
 				period := r.URL.Query().Get("period")
 				cacheKey := "api:rankings:" + period
 				if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, cacheKey); ok {
+					deps.Metrics.IncCacheHit()
 					w.Header().Set("Content-Type", "application/json; charset=utf-8")
 					w.Header().Set("X-OpenVOD-Cache", "HIT")
 					_, _ = w.Write([]byte(cached))
 					return
 				}
+				deps.Metrics.IncCacheMiss()
 				view, err := deps.Catalog.GetRankings(r.Context(), period, 20)
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
@@ -2910,6 +2973,43 @@ func NewRouter(deps Dependencies) http.Handler {
 				audit(r, "ops.purge_cache", "cache", "epoch="+epoch)
 				writeJSON(w, http.StatusOK, map[string]any{"purged": true, "epoch": epoch})
 			})
+			adm.Get("/ops/metrics-summary", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, deps.Metrics.Summary(r.Context(), deps.DB))
+			})
+			adm.With(deps.Identity.RequireSuperAdmin).Get("/smtp", func(w http.ResponseWriter, r *http.Request) {
+				cfg := deps.Mailer.GetConfig(r.Context())
+				hasPwd := cfg.Password != ""
+				cfg.Password = ""
+				writeJSON(w, http.StatusOK, map[string]any{"config": cfg, "has_password": hasPwd})
+			})
+			adm.With(deps.Identity.RequireSuperAdmin).Put("/smtp", func(w http.ResponseWriter, r *http.Request) {
+				var cfg mailer.SMTPConfig
+				if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				if err := deps.Mailer.SaveConfig(r.Context(), cfg); err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "smtp.update", cfg.Host, fmt.Sprintf("enabled=%v verify_reg=%v", cfg.Enabled, cfg.RequireVerifyOnRegister))
+				writeJSON(w, http.StatusOK, map[string]any{"saved": true})
+			})
+			adm.With(deps.Identity.RequireSuperAdmin).Post("/smtp/test", func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					ToEmail string `json:"to_email"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ToEmail) == "" {
+					writeError(w, http.StatusBadRequest, 40001, "请填写测试收件人邮箱")
+					return
+				}
+				if err := deps.Mailer.SendHTML(r.Context(), body.ToEmail, "["+deps.Config.App.Name+"] SMTP 邮件连通性测试",
+					"<p>恭喜！您的 OpenVOD CMS SMTP 邮件服务配置成功，已可正常发送注册验证码与找回密码邮件。</p>"); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"sent": true})
+			})
 			adm.With(deps.Identity.RequireSuperAdmin).Get("/ops/backup", func(w http.ResponseWriter, r *http.Request) {
 				format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 				if format == "" {
@@ -2938,7 +3038,7 @@ func NewRouter(deps Dependencies) http.Handler {
 					_, _ = w.Write(raw)
 					return
 				}
-				raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "1.6.0")
+				raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "1.7.0")
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
 					return
@@ -2951,7 +3051,65 @@ func NewRouter(deps Dependencies) http.Handler {
 		})
 	})
 
-	// 1b. Industrial SEO Routes (robots.txt + sharded Sitemaps)
+	// 1b. Prometheus Observability (/metrics) & PWA Support (/manifest.json, /sw.js, /pwa-icon.svg)
+	r.Get("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		if want := strings.TrimSpace(os.Getenv("OPENVOD_METRICS_TOKEN")); want != "" {
+			got := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ")
+			if got == "" {
+				got = strings.TrimSpace(r.URL.Query().Get("token"))
+			}
+			if got != want {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = w.Write([]byte(deps.Metrics.RenderPrometheus(r.Context(), deps.DB)))
+	})
+
+	r.Get("/pwa-icon.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2563EB"/><path d="M196 154L368 256L196 358V154Z" fill="#FFFFFF"/></svg>`))
+	})
+
+	r.Get("/manifest.json", func(w http.ResponseWriter, r *http.Request) {
+		name := deps.Config.App.Name
+		if name == "" {
+			name = "OpenVOD"
+		}
+		w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"name":             name,
+			"short_name":       name,
+			"start_url":        "/",
+			"display":          "standalone",
+			"background_color": "#090a10",
+			"theme_color":      "#2563EB",
+			"icons": []map[string]any{
+				{"src": "/pwa-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+			},
+		})
+	})
+
+	r.Get("/sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Service-Worker-Allowed", "/")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write([]byte(`const CACHE_NAME='openvod-pwa-v1';
+self.addEventListener('install',e=>{self.skipWaiting();});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE_NAME).map(k=>caches.delete(k)))));self.clients.claim();});
+self.addEventListener('fetch',e=>{
+  const u=new URL(e.request.url);
+  if(e.request.method!=='GET'||u.pathname.startsWith('/api/')||u.pathname.startsWith('/media/')||u.pathname.endsWith('.ts')||u.pathname.endsWith('.m3u8')) return;
+  if(u.pathname.startsWith('/theme-assets/')||u.pathname==='/pwa-icon.svg'){
+    e.respondWith(caches.open(CACHE_NAME).then(c=>c.match(e.request).then(hit=>hit||fetch(e.request).then(res=>{if(res.ok)c.put(e.request,res.clone());return res;}))));
+  }
+});`))
+	})
+
+	// 1c. Industrial SEO Routes (robots.txt + sharded Sitemaps)
 	if deps.SEO != nil {
 		r.Get("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -3062,11 +3220,13 @@ func NewRouter(deps Dependencies) http.Handler {
 				return
 			}
 			if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, "ssr:home"); ok {
+				deps.Metrics.IncCacheHit()
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("X-OpenVOD-Cache", "HIT")
 				_, _ = w.Write([]byte(cached))
 				return
 			}
+			deps.Metrics.IncCacheMiss()
 			home, err := deps.Catalog.Home(r.Context())
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -3100,11 +3260,13 @@ func NewRouter(deps Dependencies) http.Handler {
 			period := r.URL.Query().Get("period")
 			cacheKey := "ssr:rank:" + period
 			if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, cacheKey); ok {
+				deps.Metrics.IncCacheHit()
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("X-OpenVOD-Cache", "HIT")
 				_, _ = w.Write([]byte(cached))
 				return
 			}
+			deps.Metrics.IncCacheMiss()
 			rankings, _ := deps.Catalog.GetRankings(r.Context(), period, 20)
 			rendered, err := deps.Theme.RenderToString("pages/rank.html", ssrGlobals(r, map[string]any{
 				"rankings": rankings,

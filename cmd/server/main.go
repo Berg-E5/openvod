@@ -16,6 +16,8 @@ import (
 	"github.com/Berg-E5/openvod/internal/httpapi"
 	"github.com/Berg-E5/openvod/internal/infra/cache"
 	"github.com/Berg-E5/openvod/internal/infra/database"
+	"github.com/Berg-E5/openvod/internal/infra/mailer"
+	"github.com/Berg-E5/openvod/internal/infra/metrics"
 	"github.com/Berg-E5/openvod/internal/infra/security"
 	"github.com/Berg-E5/openvod/internal/infra/storage"
 	"github.com/Berg-E5/openvod/internal/modules/catalog"
@@ -122,6 +124,8 @@ func main() {
 	healthSvc := healthcheck.NewService(db, pluginMgr)
 	migratorSvc := migrator.NewService(db, collectorSvc)
 	watchPartyHub := watchparty.NewHub()
+	mailerSvc := mailer.NewService(db)
+	metricsReg := metrics.NewRegistry()
 
 	// Wire permission-gated HostBridges for Official Store Plugins (tvbox-source, maccms-v10-migrator, etc.)
 	pluginMgr.SetHostBridges(plugin.HostBridges{
@@ -281,6 +285,8 @@ func main() {
 		WatchParty:      watchPartyHub,
 		Theme:           themeEngine,
 		Plugins:         pluginMgr,
+		Mailer:          mailerSvc,
+		Metrics:         metricsReg,
 	})
 
 	srv := &http.Server{
@@ -290,7 +296,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("OpenVOD CMS v1.6.0 server listening",
+		logger.Info("OpenVOD CMS v1.7.0 server listening",
 			"addr", cfg.App.ListenAddr,
 			"db", cfg.Database.Driver,
 			"cache", cacheStore.Mode(),

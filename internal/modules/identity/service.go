@@ -242,6 +242,7 @@ type RegisterRequest struct {
 	Nickname   string `json:"nickname"`
 	Password   string `json:"password"`
 	InviteCode string `json:"invite_code"`
+	EmailCode  string `json:"email_code"`
 }
 
 func (s *Service) Register(ctx context.Context, req RegisterRequest, remoteIP string) (*LoginResponse, error) {

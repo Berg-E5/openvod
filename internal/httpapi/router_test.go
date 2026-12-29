@@ -97,8 +97,8 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	}
 	body, _ := io.ReadAll(gz)
 	_ = gz.Close()
-	if !bytes.Contains(body, []byte(`"1.6.0"`)) {
-		t.Fatalf("expected version 1.6.0 in health body: %s", string(body))
+	if !bytes.Contains(body, []byte(`"1.7.0"`)) {
+		t.Fatalf("expected version 1.7.0 in health body: %s", string(body))
 	}
 
 	// 2. Hot public cache MISS -> HIT -> admin write auto-invalidation -> MISS
@@ -167,8 +167,25 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 		t.Fatalf("super_admin json backup failed %d: %s", rrBak.Code, rrBak.Body.String())
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "1.6.0" {
+	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "1.7.0" {
 		t.Fatalf("invalid backup json: err=%v version=%v", err, parsed["version"])
+	}
+
+	// 5. Prometheus /metrics + PWA /manifest.json & /sw.js
+	rrMet := httptest.NewRecorder()
+	h.ServeHTTP(rrMet, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rrMet.Code != http.StatusOK || !bytes.Contains(rrMet.Body.Bytes(), []byte("openvod_http_requests_total")) || !bytes.Contains(rrMet.Body.Bytes(), []byte("openvod_cache_hits_total")) {
+		t.Fatalf("invalid /metrics output (%d): %s", rrMet.Code, rrMet.Body.String())
+	}
+	rrMan := httptest.NewRecorder()
+	h.ServeHTTP(rrMan, httptest.NewRequest(http.MethodGet, "/manifest.json", nil))
+	if rrMan.Code != http.StatusOK || !bytes.Contains(rrMan.Body.Bytes(), []byte(`"standalone"`)) {
+		t.Fatalf("invalid /manifest.json (%d): %s", rrMan.Code, rrMan.Body.String())
+	}
+	rrSW := httptest.NewRecorder()
+	h.ServeHTTP(rrSW, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
+	if rrSW.Code != http.StatusOK || !bytes.Contains(rrSW.Body.Bytes(), []byte("openvod-pwa-v1")) {
+		t.Fatalf("invalid /sw.js (%d)", rrSW.Code)
 	}
 
 	// Keep unused domain import check quiet if needed
