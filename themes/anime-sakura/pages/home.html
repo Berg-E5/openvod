@@ -1,0 +1,132 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+  <!-- Split Anime Hero: Left Spotlight + Right Today's Hot Anime List -->
+  <section class="sk-hero-split">
+    <div class="sk-hero-main">
+      {% if home.Featured %}
+      {% with v=home.Featured.0 %}
+      <a class="sk-spot-card" href="/video/{{ v.Slug }}">
+        <img src="{{ v.BackdropURL|default:v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" />
+        <div class="sk-spot-overlay">
+          <div class="sk-spot-pills">
+            <span class="sk-pill-pink">当季推荐</span>
+            {% if v.Rating > 0 %}<span class="sk-pill-gold">★ {{ v.Rating|floatformat:1 }}</span>{% endif %}
+            {% if v.Remarks %}<span class="sk-pill-cyan">{{ v.Remarks }}</span>{% endif %}
+          </div>
+          <h1>{{ v.Title }}</h1>
+          <p>{{ v.Synopsis|default:v.SubTitle|default:"高画质纯净追番体验，支持弹幕互动、跳过片头与多线路切换。" }}</p>
+          <span class="sk-play-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            立即追看
+          </span>
+        </div>
+      </a>
+      {% endwith %}
+      {% elif home.Latest %}
+      {% with v=home.Latest.0 %}
+      <a class="sk-spot-card" href="/video/{{ v.Slug }}">
+        <img src="{{ v.BackdropURL|default:v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" />
+        <div class="sk-spot-overlay">
+          <div class="sk-spot-pills"><span class="sk-pill-pink">最新发布</span></div>
+          <h1>{{ v.Title }}</h1>
+          <p>{{ v.Synopsis|default:"高画质纯净追番体验" }}</p>
+        </div>
+      </a>
+      {% endwith %}
+      {% endif %}
+    </div>
+
+    <aside class="sk-hot-panel">
+      <div class="sk-hot-head">
+        <h2>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 2c.5 3.5-2 5.5-2 8.5a4 4 0 0 0 8 0c0-3.5-2.5-6-6-8.5z"/><path d="M8.5 14.5A3.5 3.5 0 0 0 12 18a3.5 3.5 0 0 0 3.5-3.5"/></svg>
+          今日热播番剧榜
+        </h2>
+        <a href="/rank">全部 →</a>
+      </div>
+      <ol class="sk-hot-list">
+        {% for v in home.Hot %}
+        {% if forloop.Counter <= 6 %}
+        <li>
+          <a href="/video/{{ v.Slug }}">
+            <span class="sk-num n{{ forloop.Counter }}">{{ forloop.Counter }}</span>
+            <span class="sk-hot-title">{{ v.Title }}</span>
+            <span class="sk-hot-remark">{{ v.Remarks|default:"热播" }}</span>
+          </a>
+        </li>
+        {% endif %}
+        {% empty %}
+        <li class="empty" style="padding:16px 0;text-align:center">暂无热播榜单数据</li>
+        {% endfor %}
+      </ol>
+    </aside>
+  </section>
+
+  <!-- Quick Pastel Portal Pills -->
+  <section class="sk-quick-bar" aria-label="快捷入口">
+    <a href="/schedule" class="sk-quick-tile pink">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+      <div><strong>新番周更表</strong><span>周一至周日排期</span></div>
+    </a>
+    <a href="/rank" class="sk-quick-tile cyan">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/></svg>
+      <div><strong>热度口碑榜</strong><span>日榜 / 周榜 / 高分</span></div>
+    </a>
+    <a href="/topics" class="sk-quick-tile violet">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <div><strong>精选专题单</strong><span>站长推荐合集</span></div>
+    </a>
+    <a href="/gbook" class="sk-quick-tile amber">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <div><strong>求片留言板</strong><span>想看什么告诉我们</span></div>
+    </a>
+  </section>
+
+  <!-- Latest Releases Grid -->
+  <section class="section">
+    <div class="section-head">
+      <h2><span class="sk-dot"></span>最新更新</h2>
+      <a href="/search?sort=latest">更多新作 →</a>
+    </div>
+    <div class="vod-grid">
+      {% for v in home.Latest %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+          {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+      </a>
+      {% empty %}
+      <p class="empty">暂无影片，请登录管理后台配置采集源或上传自有片源。</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% for sec in home.Sections %}
+  {% if sec.Videos %}
+  <section class="section">
+    <div class="section-head">
+      <h2><span class="sk-dot cyan"></span>{{ sec.Category.Name }}</h2>
+      <a href="/category/{{ sec.Category.Slug }}">更多 {{ sec.Category.Name }} →</a>
+    </div>
+    <div class="vod-grid">
+      {% for v in sec.Videos %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+          {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% endfor %}
+{% endblock %}

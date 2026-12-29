@@ -1,0 +1,48 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}追番追剧周更表 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <div class="section-head" style="margin-bottom:18px">
+    <h1>追番 / 追剧周更日历</h1>
+  </div>
+
+  <div class="schedule-tabs" role="tablist">
+    {% for d in days %}
+      <button type="button" class="schedule-tab {% if d.Weekday == today_weekday %}active{% endif %}" data-day="{{ d.Weekday }}">
+        {{ d.Label }} <small>({{ d.Videos|length }})</small>
+      </button>
+    {% endfor %}
+  </div>
+
+  {% for d in days %}
+  <section class="schedule-panel {% if d.Weekday != today_weekday %}hidden{% endif %}" data-panel="{{ d.Weekday }}">
+    <div class="vod-grid">
+      {% for v in d.Videos %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"更新中" }}</span>
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
+      </a>
+      {% empty %}
+      <p class="empty">{{ d.Label }}暂无排期影片。</p>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelectorAll('.schedule-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const target = tab.dataset.day;
+      document.querySelectorAll('.schedule-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.schedule-panel').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== target));
+    });
+  });
+</script>
+{% endblock %}
