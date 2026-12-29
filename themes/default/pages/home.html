@@ -1,0 +1,62 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+  {% if home.Featured %}
+  <section class="hero-grid">
+    {% for v in home.Featured %}
+    <a class="hero-card" href="/video/{{ v.Slug }}">
+      <img src="{{ v.BackdropURL|default:v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+      <div class="hero-overlay">
+        <span class="badge">{{ v.Remarks|default:"精选" }}</span>
+        <h1>{{ v.Title }}</h1>
+        <p>{{ v.SubTitle|default:v.Synopsis }}</p>
+      </div>
+    </a>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="section">
+    <div class="section-head">
+      <h2>最新上线</h2>
+    </div>
+    <div class="vod-grid">
+      {% for v in home.Latest %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+          {% if v.Rating > 0 %}<span class="score">{{ v.Rating }}</span>{% endif %}
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+      </a>
+      {% empty %}
+      <p class="empty">暂无影片，请登录管理后台配置 MacCMS 采集源或上传自有片源。</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% for sec in home.Sections %}
+  {% if sec.Videos %}
+  <section class="section">
+    <div class="section-head">
+      <h2>{{ sec.Category.Name }}</h2>
+      <a href="/category/{{ sec.Category.Slug }}">更多 →</a>
+    </div>
+    <div class="vod-grid">
+      {% for v in sec.Videos %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% endfor %}
+{% endblock %}

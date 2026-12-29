@@ -1,0 +1,238 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}{% if manifest %}正在播放: {{ manifest.VideoTitle }} {{ manifest.EpisodeTitle }}{% else %}VIP 专享播放{% endif %} - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  {% if ads.player_top %}
+  <div class="ad-slot">{{ ads.player_top|safe }}</div>
+  {% endif %}
+
+  <div class="player-shell">
+    <div class="player-header">
+      {% if manifest %}
+        <a href="/video/{{ manifest.VideoSlug }}">← 返回详情</a>
+        <h1>{{ manifest.VideoTitle }} · {{ manifest.EpisodeTitle }}</h1>
+        <span class="badge">{{ manifest.SourceName }}</span>
+        {% if manifest.NextEpisodeID > 0 %}
+          <a class="next-ep-btn" href="/play/{{ manifest.NextEpisodeID }}">下一集 →</a>
+        {% endif %}
+      {% else %}
+        <a href="/">← 返回首页</a>
+        <h1>VIP 专享剧集</h1>
+      {% endif %}
+    </div>
+
+    <div class="player-stage">
+      <div id="openvod-player" class="player-box"></div>
+      <button id="skip-intro-btn" type="button" class="skip-intro hidden">跳过片头 →</button>
+      <div id="vip-gate-overlay" class="vip-gate {% if not vip_blocked %}hidden{% endif %}">
+        <div class="vip-gate-card">
+          <span class="vip-tag lg">VIP 专享</span>
+          <h2 id="vip-gate-title">开通 VIP 会员或兑换卡密解锁完整正片</h2>
+          <p class="meta">支持 1080P 原画、多画质切换与跨端无广告畅看。</p>
+          <div class="detail-actions" style="justify-content:center;margin-top:16px">
+            <button type="button" class="cta-btn" onclick="window.OpenVODAuth.openModal('login')">登录 VIP 账号</button>
+            <a href="/user" class="ghost-btn">前往卡密兑换</a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <form id="danmaku-form" class="danmaku-bar">
+      <input id="dm-color" type="color" value="#ffffff" title="弹幕颜色" />
+      <input id="dm-input" type="text" maxlength="100" placeholder="发一条友善的弹幕，回车即可实时上屏..." />
+      <button type="submit">发送弹幕</button>
+    </form>
+  </div>
+
+  {% if detail %}
+  <section class="section" style="margin-top: 24px">
+    <h2>切换线路 / 选集</h2>
+    {% for line in detail.PlayLines %}
+    <div class="play-line">
+      <h3>{{ line.Source.Name }}</h3>
+      <div class="episode-grid">
+        {% for ep in line.Episodes %}
+          <a class="ep-btn {% if manifest and ep.ID == manifest.EpisodeID %}active{% endif %}" href="/play/{{ ep.ID }}">{% if ep.IsVIP %}<span class="vip-tag">VIP</span>{% endif %}{{ ep.Title }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/artplayer@5/dist/artplayer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/artplayer-plugin-danmuku@5/dist/artplayer-plugin-danmuku.js"></script>
+<script>
+  const episodeId = {{ episode_id }};
+  const episodeKey = "openvod_progress_" + episodeId;
+  let art = null;
+
+  async function loadDanmakuList() {
+    try {
+      const res = await fetch('/api/v1/public/danmaku?episode_id=' + episodeId);
+      const json = await res.json();
+      return (json.data?.items || []).map((d) => ({
+        text: d.content,
+        time: Number(d.time_offset || 0),
+        color: d.color || '#FFFFFF',
+        mode: Number(d.mode || 0),
+      }));
+    } catch { return []; }
+  }
+
+  async function initPlayer() {
+    const headers = {};
+    const tok = window.OpenVODAuth.getToken();
+    if (tok) headers.Authorization = 'Bearer ' + tok;
+
+    const gate = document.getElementById('vip-gate-overlay');
+    const res = await fetch('/api/v1/public/play/' + episodeId, { headers });
+    const json = await res.json();
+    if (!res.ok || json.code !== 0) {
+      gate.classList.remove('hidden');
+      return;
+    }
+
+    gate.classList.add('hidden');
+    const manifest = json.data;
+    const pb = manifest.playback;
+
+    if (pb.mode === 'iframe') {
+      document.getElementById('openvod-player').innerHTML =
+        `<iframe class="player-frame" src="${pb.iframe_url}" allowfullscreen></iframe>`;
+      return;
+    }
+
+    if (art) art.destroy();
+
+    const plugins = [];
+    if (window.artplayerPluginDanmuku) {
+      plugins.push(artplayerPluginDanmuku({ danmuku: loadDanmakuList, speed: 6, opacity: 0.9, fontSize: 22, emitter: false }));
+    }
+
+    const subtitleTracks = (pb.subtitles && pb.subtitles.tracks) || [];
+    const firstSub = subtitleTracks[0];
+
+    art = new Artplayer({
+      container: '#openvod-player',
+      url: pb.url,
+      type: 'm3u8',
+      fullscreen: true,
+      fullscreenWeb: true,
+      pip: true,
+      setting: true,
+      playbackRate: true,
+      aspectRatio: true,
+      subtitle: firstSub ? { url: firstSub.url, type: 'vtt', style: { color: '#fff', fontSize: '20px' } } : undefined,
+      plugins,
+      customType: {
+        m3u8: function (video, url, instance) {
+          if (window.Hls && Hls.isSupported()) {
+            if (instance.hls) instance.hls.destroy();
+            const hls = new Hls();
+            hls.loadSource(url);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (hls.levels && hls.levels.length > 1) {
+                instance.setting.add({
+                  html: '清晰度',
+                  tooltip: '自动',
+                  selector: [
+                    { default: true, html: '自动', level: -1 },
+                    ...hls.levels.map((lv, i) => ({ html: (lv.height || lv.width) + 'P', level: i })),
+                  ],
+                  onSelect: (item) => { hls.currentLevel = item.level; return item.html; }
+                });
+              }
+            });
+            instance.hls = hls;
+            instance.on('destroy', () => hls.destroy());
+          } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = url;
+          }
+        }
+      }
+    });
+
+    const skipBtn = document.getElementById('skip-intro-btn');
+    if (pb.intro_end_sec > 0) {
+      skipBtn.onclick = () => { art.currentTime = pb.intro_end_sec; skipBtn.classList.add('hidden'); };
+    }
+
+    let lastSync = 0;
+    art.on('ready', () => {
+      const saved = parseFloat(localStorage.getItem(episodeKey) || '0');
+      if (saved > 5 && (!pb.preview_only || saved < pb.preview_sec) && saved < art.duration - 10) {
+        art.currentTime = saved;
+      }
+    });
+
+    art.on('video:timeupdate', () => {
+      const cur = Math.floor(art.currentTime || 0);
+      // VIP Preview Enforcement
+      if (pb.preview_only && pb.preview_sec > 0 && cur >= pb.preview_sec) {
+        art.pause();
+        document.getElementById('vip-gate-title').textContent = `免费试看 ${pb.preview_sec} 秒已结束，开通 VIP 解锁全集`;
+        gate.classList.remove('hidden');
+        return;
+      }
+      if (pb.intro_end_sec > 0) {
+        skipBtn.classList.toggle('hidden', !(cur > 2 && cur < pb.intro_end_sec));
+      }
+      if (cur > 3) {
+        localStorage.setItem(episodeKey, String(cur));
+        const tokenNow = window.OpenVODAuth.getToken();
+        if (tokenNow && Date.now() - lastSync > 15000) {
+          lastSync = Date.now();
+          fetch('/api/v1/me/histories', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenNow },
+            body: JSON.stringify({
+              video_id: manifest.video_id,
+              episode_id: manifest.episode_id,
+              progress_sec: cur,
+              duration_sec: Math.floor(art.duration || 0)
+            })
+          }).catch(() => {});
+        }
+      }
+    });
+
+    art.on('video:ended', () => {
+      localStorage.removeItem(episodeKey);
+      if (!pb.preview_only && manifest.next_episode_id > 0) {
+        window.location.href = '/play/' + manifest.next_episode_id;
+      }
+    });
+  }
+
+  document.getElementById('danmaku-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('dm-input');
+    const color = document.getElementById('dm-color').value || '#FFFFFF';
+    const content = input.value.trim();
+    if (!content) return;
+    const headers = { 'Content-Type': 'application/json' };
+    const tok = window.OpenVODAuth.getToken();
+    if (tok) headers.Authorization = 'Bearer ' + tok;
+    const timeOffset = Number(art?.currentTime || 0);
+    const res = await fetch('/api/v1/public/danmaku', {
+      method: 'POST', headers,
+      body: JSON.stringify({ episode_id: episodeId, time_offset: timeOffset, color, mode: 0, content })
+    });
+    if (res.ok) {
+      input.value = '';
+      if (art?.plugins?.artplayerPluginDanmuku) {
+        art.plugins.artplayerPluginDanmuku.emit({ text: content, color, mode: 0, border: true });
+      }
+    }
+  });
+
+  window.addEventListener('openvod:auth-changed', initPlayer);
+  initPlayer();
+</script>
+{% endblock %}

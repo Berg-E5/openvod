@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}{{ theme_settings.site_title|default:"OpenVOD" }}{% endblock %}</title>
+  <link rel="stylesheet" href="/theme-assets/style.css" />
+  <style>:root { --brand: {{ theme_settings.primary_color|default:"#E11D48" }}; }</style>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="/">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect width="24" height="24" rx="6" fill="currentColor" fill-opacity="0.16"/>
+          <path d="M9.5 7.5L16.5 12L9.5 16.5V7.5Z" fill="currentColor"/>
+        </svg>
+        <span>{{ theme_settings.site_title|default:"OpenVOD" }}</span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="/">首页</a>
+        {% for cat in site.Categories %}
+          <a href="/category/{{ cat.Slug }}">{{ cat.Name }}</a>
+        {% endfor %}
+      </nav>
+      <form class="search-form" action="/search" method="get" role="search">
+        <input type="search" name="q" placeholder="搜索片名、演员..." value="{{ keyword }}" aria-label="搜索影片" />
+        <button type="submit" aria-label="搜索">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M21 21L16.65 16.65"/></svg>
+        </button>
+      </form>
+      <div id="nav-auth-slot" class="nav-auth">
+        <button id="open-auth-btn" type="button" class="auth-btn">登录 / 注册</button>
+      </div>
+    </div>
+  </header>
+
+  {% if ads.home_top %}
+  <div class="container ad-slot">{{ ads.home_top|safe }}</div>
+  {% endif %}
+
+  <main class="container main-content">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>{{ theme_settings.footer_notice }}</p>
+    </div>
+  </footer>
+
+  <!-- Member Login / Register Modal -->
+  <div id="member-auth-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="auth-modal-title">会员登录</h2>
+        <button id="close-auth-btn" type="button" class="icon-close" aria-label="关闭">✕</button>
+      </div>
+      <div class="auth-tabs">
+        <button type="button" id="tab-login" class="active">登录</button>
+        <button type="button" id="tab-register">注册新账号</button>
+      </div>
+      <div id="auth-error" class="auth-alert hidden"></div>
+      <form id="member-auth-form" class="auth-form">
+        <input id="auth-username" type="text" placeholder="用户名（至少 3 位）" required />
+        <input id="auth-email" type="email" placeholder="邮箱（选填）" class="hidden" />
+        <input id="auth-password" type="password" placeholder="密码（至少 6 位）" required />
+        <button type="submit" class="cta-btn full">立即提交</button>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    window.OpenVODAuth = (function () {
+      const KEY = 'openvod_member_token';
+      const getToken = () => localStorage.getItem(KEY) || '';
+      const setToken = (t) => t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY);
+      let mode = 'login';
+
+      const modal = document.getElementById('member-auth-modal');
+      const errEl = document.getElementById('auth-error');
+      const emailInput = document.getElementById('auth-email');
+      const titleEl = document.getElementById('auth-modal-title');
+      const tabLogin = document.getElementById('tab-login');
+      const tabReg = document.getElementById('tab-register');
+
+      function setMode(m) {
+        mode = m;
+        errEl.classList.add('hidden');
+        if (m === 'register') {
+          titleEl.textContent = '注册会员';
+          emailInput.classList.remove('hidden');
+          tabReg.classList.add('active');
+          tabLogin.classList.remove('active');
+        } else {
+          titleEl.textContent = '会员登录';
+          emailInput.classList.add('hidden');
+          tabLogin.classList.add('active');
+          tabReg.classList.remove('active');
+        }
+      }
+
+      function openModal(initialMode) {
+        setMode(initialMode || 'login');
+        modal.classList.remove('hidden');
+      }
+
+      function closeModal() {
+        modal.classList.add('hidden');
+      }
+
+      async function renderNavUser() {
+        const slot = document.getElementById('nav-auth-slot');
+        const tok = getToken();
+        if (!tok) {
+          slot.innerHTML = '<button id="open-auth-btn" type="button" class="auth-btn">登录 / 注册</button>';
+          document.getElementById('open-auth-btn').addEventListener('click', () => openModal('login'));
+          return null;
+        }
+        try {
+          const r = await fetch('/api/v1/me', { headers: { Authorization: 'Bearer ' + tok } });
+          if (!r.ok) throw new Error('expired');
+          const j = await r.json();
+          const u = j.data;
+          const isVip = u.vip_expire_at && new Date(u.vip_expire_at) > new Date();
+          slot.innerHTML = `<a href="/user" class="user-pill">${isVip ? '<span class="vip-tag">VIP</span>' : ''}${u.nickname || u.username}</a>`;
+          return u;
+        } catch {
+          setToken('');
+          slot.innerHTML = '<button id="open-auth-btn" type="button" class="auth-btn">登录 / 注册</button>';
+          document.getElementById('open-auth-btn').addEventListener('click', () => openModal('login'));
+          return null;
+        }
+      }
+
+      document.getElementById('close-auth-btn').addEventListener('click', closeModal);
+      modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+      tabLogin.addEventListener('click', () => setMode('login'));
+      tabReg.addEventListener('click', () => setMode('register'));
+
+      document.getElementById('member-auth-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        errEl.classList.add('hidden');
+        const username = document.getElementById('auth-username').value.trim();
+        const email = emailInput.value.trim();
+        const password = document.getElementById('auth-password').value;
+        const endpoint = mode === 'register' ? '/api/v1/auth/register' : '/api/v1/auth/login';
+        const payload = mode === 'register' ? { username, email, password } : { identifier: username, password };
+        try {
+          const r = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const j = await r.json();
+          if (!r.ok || j.code !== 0) throw new Error(j.message || '认证失败');
+          setToken(j.data.access_token);
+          closeModal();
+          await renderNavUser();
+          window.dispatchEvent(new CustomEvent('openvod:auth-changed'));
+        } catch (err) {
+          errEl.textContent = err.message || '请求失败';
+          errEl.classList.remove('hidden');
+        }
+      });
+
+      renderNavUser();
+      return { getToken, setToken, openModal, renderNavUser };
+    })();
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

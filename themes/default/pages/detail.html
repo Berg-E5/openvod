@@ -1,0 +1,172 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}{{ detail.Video.Title }} - {{ theme_settings.site_title }}{% endblock %}
+
+{% block content %}
+  <article class="detail-hero">
+    <img class="detail-poster" src="{{ detail.Video.PosterURL }}" alt="{{ detail.Video.Title }}" />
+    <div class="detail-info">
+      <div class="detail-title-row">
+        <h1>{{ detail.Video.Title }}</h1>
+        {% if detail.Video.Rating > 0 %}<span class="rating-pill">{{ detail.Video.Rating }}</span>{% endif %}
+      </div>
+      <p class="meta">{{ detail.Video.ReleaseYear }} · {{ detail.Video.Region }} · {{ detail.Video.Language }} · {{ detail.Video.Remarks }}</p>
+      {% if detail.Video.Genres %}
+      <div class="genre-tags">
+        {% for g in detail.Video.Genres %}<span class="genre-chip">{{ g }}</span>{% endfor %}
+      </div>
+      {% endif %}
+      {% if detail.Video.Directors %}
+      <p class="crew"><strong>导演：</strong>{% for d in detail.Video.Directors %}{{ d }}{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
+      {% endif %}
+      {% if detail.Video.Actors %}
+      <p class="crew"><strong>主演：</strong>{% for a in detail.Video.Actors %}{{ a }}{% if not forloop.Last %} / {% endif %}{% endfor %}</p>
+      {% endif %}
+      <p class="synopsis">{{ detail.Video.Synopsis }}</p>
+      <div class="detail-actions">
+        {% if detail.PlayLines and detail.PlayLines.0.Episodes %}
+          <a class="cta-btn" href="/play/{{ detail.PlayLines.0.Episodes.0.ID }}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            立即播放
+          </a>
+        {% endif %}
+        <button id="fav-toggle-btn" type="button" class="ghost-btn">收藏追剧</button>
+      </div>
+    </div>
+  </article>
+
+  {% if ads.detail_banner %}
+  <div class="ad-slot">{{ ads.detail_banner|safe }}</div>
+  {% endif %}
+
+  <section class="section">
+    <h2>播放线路与选集</h2>
+    {% for line in detail.PlayLines %}
+    <div class="play-line">
+      <h3>{{ line.Source.Name }} <small>({{ line.Source.SourceType }})</small></h3>
+      <div class="episode-grid">
+        {% for ep in line.Episodes %}
+          <a class="ep-btn" href="/play/{{ ep.ID }}">{% if ep.IsVIP %}<span class="vip-tag">VIP</span>{% endif %}{{ ep.Title }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    {% empty %}
+      <p class="empty">当前暂无可用播放线路。</p>
+    {% endfor %}
+  </section>
+
+  {% if detail.Related %}
+  <section class="section">
+    <h2>相关推荐</h2>
+    <div class="vod-grid">
+      {% for v in detail.Related %}
+      <a class="vod-card" href="/video/{{ v.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <span class="tag">{{ v.Remarks|default:"HD" }}</span>
+        </div>
+        <h3>{{ v.Title }}</h3>
+        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="section comments-box">
+    <h2>影评与讨论</h2>
+    <form id="comment-form" class="comment-form">
+      <div class="comment-form-row">
+        <input id="cmt-author" type="text" maxlength="40" placeholder="你的昵称（选填）" />
+        <select id="cmt-rating">
+          <option value="0">不评分</option>
+          <option value="10">10 分 · 神作</option>
+          <option value="8">8 分 · 推荐</option>
+          <option value="6">6 分 · 还行</option>
+          <option value="4">4 分 · 一般</option>
+        </select>
+      </div>
+      <textarea id="cmt-content" rows="3" maxlength="1000" placeholder="写下你的观影感受..."></textarea>
+      <button type="submit" class="cta-btn">发表评论</button>
+    </form>
+    <div id="comment-list" class="comment-list"></div>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const videoId = {{ detail.Video.ID }};
+  const favBtn = document.getElementById('fav-toggle-btn');
+  let isFav = false;
+
+  async function syncFavState() {
+    const tok = window.OpenVODAuth.getToken();
+    if (!tok) return;
+    try {
+      const r = await fetch('/api/v1/me/favorites', { headers: { Authorization: 'Bearer ' + tok } });
+      if (!r.ok) return;
+      const items = (await r.json()).data.items || [];
+      isFav = items.some((it) => it.video_id === videoId);
+      favBtn.textContent = isFav ? '已收藏追剧' : '收藏追剧';
+      favBtn.classList.toggle('active-fav', isFav);
+    } catch {}
+  }
+
+  favBtn.addEventListener('click', async () => {
+    const tok = window.OpenVODAuth.getToken();
+    if (!tok) {
+      window.OpenVODAuth.openModal('login');
+      return;
+    }
+    const method = isFav ? 'DELETE' : 'POST';
+    const r = await fetch('/api/v1/me/favorites/' + videoId, { method, headers: { Authorization: 'Bearer ' + tok } });
+    if (r.ok) syncFavState();
+  });
+
+  async function loadComments() {
+    const listEl = document.getElementById('comment-list');
+    try {
+      const res = await fetch('/api/v1/public/comments?video_id=' + videoId);
+      const json = await res.json();
+      const items = json.data?.items || [];
+      if (!items.length) {
+        listEl.innerHTML = '<p class="empty">暂无影评，来抢沙发吧！</p>';
+        return;
+      }
+      listEl.innerHTML = items.map((c) => `
+        <div class="comment-item">
+          <div class="comment-meta">
+            <strong>${c.author_name || '影迷'}</strong>
+            ${c.rating > 0 ? `<span class="rating-pill">${c.rating} 分</span>` : ''}
+            <span>${new Date(c.created_at).toLocaleString()}</span>
+          </div>
+          <p>${c.content}</p>
+        </div>
+      `).join('');
+    } catch {}
+  }
+
+  document.getElementById('comment-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const author_name = document.getElementById('cmt-author').value.trim();
+    const rating = Number(document.getElementById('cmt-rating').value || 0);
+    const content = document.getElementById('cmt-content').value.trim();
+    if (!content) return;
+    const headers = { 'Content-Type': 'application/json' };
+    const tok = window.OpenVODAuth.getToken();
+    if (tok) headers.Authorization = 'Bearer ' + tok;
+    const res = await fetch('/api/v1/public/comments', {
+      method: 'POST', headers,
+      body: JSON.stringify({ video_id: videoId, author_name, rating, content })
+    });
+    if (res.ok) {
+      document.getElementById('cmt-content').value = '';
+      loadComments();
+    }
+  });
+
+  window.addEventListener('openvod:auth-changed', syncFavState);
+  syncFavState();
+  loadComments();
+</script>
+{% endblock %}
