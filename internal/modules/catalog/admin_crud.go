@@ -36,6 +36,9 @@ func (s *Service) CreateCategory(ctx context.Context, cat *domain.Category) erro
 	if cat.Name == "" || cat.Slug == "" {
 		return errors.New("分类名称和 slug 不能为空")
 	}
+	if strings.TrimSpace(cat.ModelType) == "" {
+		cat.ModelType = "video"
+	}
 	if cat.FilterSchema == nil {
 		cat.FilterSchema = domain.JSONMap{}
 	}
@@ -47,10 +50,21 @@ func (s *Service) UpdateCategory(ctx context.Context, id int64, patch *domain.Ca
 	if err := s.db.WithContext(ctx).First(&existing, id).Error; err != nil {
 		return nil, err
 	}
+	if patch.ParentID == id {
+		return nil, errors.New("不能将分类设置为自己的父分类")
+	}
 	existing.Name = strings.TrimSpace(patch.Name)
 	existing.Slug = strings.TrimSpace(patch.Slug)
 	existing.ParentID = patch.ParentID
+	if strings.TrimSpace(patch.ModelType) != "" {
+		existing.ModelType = strings.TrimSpace(patch.ModelType)
+	}
 	existing.Icon = patch.Icon
+	existing.CoverURL = patch.CoverURL
+	existing.JumpURL = strings.TrimSpace(patch.JumpURL)
+	existing.TplList = strings.TrimSpace(patch.TplList)
+	existing.TplDetail = strings.TrimSpace(patch.TplDetail)
+	existing.TplPlay = strings.TrimSpace(patch.TplPlay)
 	existing.SortOrder = patch.SortOrder
 	existing.IsVisible = patch.IsVisible
 	if patch.FilterSchema != nil {
@@ -66,12 +80,15 @@ func (s *Service) UpdateCategory(ctx context.Context, id int64, patch *domain.Ca
 }
 
 func (s *Service) DeleteCategory(ctx context.Context, id int64) error {
+	if err := s.ensureNoChildrenBeforeDelete(ctx, id); err != nil {
+		return err
+	}
 	var count int64
 	if err := s.db.WithContext(ctx).Model(&domain.Video{}).Where("category_id = ?", id).Count(&count).Error; err != nil {
 		return err
 	}
 	if count > 0 {
-		return fmt.Errorf("该分类下仍有 %d 部影片，请先迁移后再删除", count)
+		return fmt.Errorf("该分类下仍有 %d 部影片，请先使用“转移数据”功能迁移后再删除", count)
 	}
 	return s.db.WithContext(ctx).Delete(&domain.Category{}, id).Error
 }

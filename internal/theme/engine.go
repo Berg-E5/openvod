@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/flosch/pongo2/v6"
@@ -139,6 +140,20 @@ func (e *Engine) ActiveManifest() Manifest {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.manifest
+}
+
+// HasTemplate checks whether a relative template path (e.g. "pages/category_movie.html") exists inside the active theme directory.
+func (e *Engine) HasTemplate(relPath string) bool {
+	relPath = strings.TrimSpace(strings.TrimPrefix(filepath.ToSlash(relPath), "/"))
+	if relPath == "" || strings.Contains(relPath, "..") {
+		return false
+	}
+	e.mu.RLock()
+	dir := filepath.Join(e.themesDir, e.activeID)
+	e.mu.RUnlock()
+	full := filepath.Join(dir, filepath.FromSlash(relPath))
+	info, err := os.Stat(full)
+	return err == nil && !info.IsDir()
 }
 
 func (e *Engine) Render(w http.ResponseWriter, templateFile string, data map[string]any) {

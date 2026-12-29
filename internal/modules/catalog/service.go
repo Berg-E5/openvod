@@ -82,7 +82,7 @@ type VideoDetailView struct {
 func (s *Service) Bootstrap(ctx context.Context, siteName string) (*BootstrapView, error) {
 	var cats []domain.Category
 	if err := s.db.WithContext(ctx).
-		Where("is_visible = ?", true).
+		Where("is_visible = ? AND parent_id = 0 AND (model_type = '' OR model_type = 'video')", true).
 		Order("sort_order ASC, id ASC").
 		Find(&cats).Error; err != nil {
 		return nil, err
@@ -130,9 +130,10 @@ func (s *Service) Home(ctx context.Context) (*HomeView, error) {
 	}
 
 	for _, cat := range topCats {
+		catIDs := s.expandCategoryIDs(ctx, cat.ID)
 		var vids []domain.Video
 		_ = s.db.WithContext(ctx).
-			Where("status = ? AND category_id = ?", domain.VideoStatusPublished, cat.ID).
+			Where("status = ? AND category_id IN ?", domain.VideoStatusPublished, catIDs).
 			Order("updated_at DESC").Limit(12).Find(&vids).Error
 		view.Sections = append(view.Sections, CategorySection{
 			Category: cat,
@@ -155,11 +156,11 @@ func (s *Service) ListVideos(ctx context.Context, q VideoQuery) (*VideoListResul
 		Where("videos.status = ?", domain.VideoStatusPublished)
 
 	if q.CategoryID > 0 {
-		tx = tx.Where("videos.category_id = ?", q.CategoryID)
+		tx = tx.Where("videos.category_id IN ?", s.expandCategoryIDs(ctx, q.CategoryID))
 	} else if q.CategorySlug != "" {
 		var cat domain.Category
 		if err := s.db.WithContext(ctx).Where("slug = ?", q.CategorySlug).First(&cat).Error; err == nil {
-			tx = tx.Where("videos.category_id = ?", cat.ID)
+			tx = tx.Where("videos.category_id IN ?", s.expandCategoryIDs(ctx, cat.ID))
 		}
 	}
 	if q.Region != "" {
