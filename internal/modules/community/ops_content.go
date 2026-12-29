@@ -209,11 +209,18 @@ func (s *Service) ListGuestbook(ctx context.Context, category string, limit int)
 }
 
 func (s *Service) PostGuestbook(ctx context.Context, userID *int64, ip string, in PostGuestbookInput) (*domain.Guestbook, error) {
-	content := strings.TrimSpace(in.Content)
+	gov := s.GetGovernance(ctx)
+	if !gov.GbookEnabled {
+		return nil, errors.New("管理员已关闭求片留言板")
+	}
+	if gov.GbookRequireLogin && userID == nil {
+		return nil, errors.New("请先登录会员账号后再提交求片留言")
+	}
+	content := gov.SanitizeSensitiveWords(strings.TrimSpace(in.Content))
 	if content == "" || len([]rune(content)) > 600 {
 		return nil, errors.New("留言或求片内容需在 1~600 字之间")
 	}
-	author := strings.TrimSpace(in.AuthorName)
+	author := gov.SanitizeSensitiveWords(strings.TrimSpace(in.AuthorName))
 	if author == "" {
 		author = "匿名影迷"
 	}

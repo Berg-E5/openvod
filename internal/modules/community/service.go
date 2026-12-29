@@ -122,7 +122,14 @@ func (s *Service) ListDanmaku(ctx context.Context, episodeID int64) ([]domain.Da
 }
 
 func (s *Service) PostDanmaku(ctx context.Context, userID *int64, ip string, in PostDanmakuInput) (*domain.Danmaku, error) {
-	text := strings.TrimSpace(in.Content)
+	gov := s.GetGovernance(ctx)
+	if !gov.CommentEnabled {
+		return nil, errors.New("管理员已关闭全站弹幕与评论功能")
+	}
+	if gov.CommentRequireLogin && userID == nil {
+		return nil, errors.New("请先登录会员账号后再发送弹幕")
+	}
+	text := gov.SanitizeSensitiveWords(strings.TrimSpace(in.Content))
 	if in.EpisodeID <= 0 || text == "" {
 		return nil, errors.New("弹幕内容不能为空")
 	}
@@ -175,16 +182,27 @@ func (s *Service) ListComments(ctx context.Context, videoID *int64, includeAll b
 }
 
 func (s *Service) PostComment(ctx context.Context, userID *int64, ip string, in PostCommentInput) (*domain.Comment, error) {
-	content := strings.TrimSpace(in.Content)
+	gov := s.GetGovernance(ctx)
+	if !gov.CommentEnabled {
+		return nil, errors.New("管理员已关闭全站评论功能")
+	}
+	if gov.CommentRequireLogin && userID == nil {
+		return nil, errors.New("请先登录会员账号后再发表评论")
+	}
+	content := gov.SanitizeSensitiveWords(strings.TrimSpace(in.Content))
 	if content == "" || len([]rune(content)) > 1000 {
 		return nil, errors.New("评论内容需在 1~1000 字之间")
 	}
-	author := strings.TrimSpace(in.AuthorName)
+	author := gov.SanitizeSensitiveWords(strings.TrimSpace(in.AuthorName))
 	if author == "" {
 		author = "影迷游客"
 	}
 	if in.Rating < 0 || in.Rating > 10 {
 		in.Rating = 0
+	}
+	status := int16(1)
+	if gov.CommentAudit {
+		status = 0
 	}
 	rec := domain.Comment{
 		VideoID:    in.VideoID,
@@ -194,10 +212,15 @@ func (s *Service) PostComment(ctx context.Context, userID *int64, ip string, in 
 		Content:    html.EscapeString(content),
 		Rating:     in.Rating,
 		IPHash:     hashIP(ip),
-		Status:     1,
+		Status:     status,
 	}
 	if err := s.db.WithContext(ctx).Create(&rec).Error; err != nil {
 		return nil, err
+	}
+	// Bypass GORM default:1 tag when pre-audit requires status=0
+	if status == 0 {
+		_ = s.db.WithContext(ctx).Model(&rec).Update("status", 0).Error
+		rec.Status = 0
 	}
 	return &rec, nil
 }
