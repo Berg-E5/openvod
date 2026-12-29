@@ -439,11 +439,7 @@ func (r *Runner) StartScheduler(ctx context.Context) {
 			}
 			now := time.Now()
 			for _, src := range sources {
-				interval := parseScheduleInterval(src.CronExpr)
-				if interval <= 0 {
-					continue
-				}
-				if src.LastSyncedAt == nil || now.Sub(*src.LastSyncedAt) >= interval {
+				if ShouldTriggerNow(src.CronExpr, src.LastSyncedAt, now) {
 					if _, err := r.StartAsync(ctx, src.ID, 24, "cron"); err != nil {
 						r.logger.Warn("scheduled collect start failed", "source_id", src.ID, "err", err)
 					}

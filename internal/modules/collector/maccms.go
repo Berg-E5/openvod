@@ -67,10 +67,16 @@ type ParsedLine struct {
 	Episodes   []ParsedEpisode
 }
 
+type posterJob struct {
+	videoID   int64
+	remoteURL string
+}
+
 type Service struct {
 	db         *gorm.DB
 	httpClient *http.Client
 	storage    storage.Driver
+	posterQ    chan posterJob
 }
 
 func NewService(db *gorm.DB) *Service {
@@ -82,6 +88,36 @@ func NewService(db *gorm.DB) *Service {
 
 func (s *Service) SetStorage(store storage.Driver) {
 	s.storage = store
+	if store != nil && s.posterQ == nil {
+		s.posterQ = make(chan posterJob, 256)
+		for i := 0; i < 4; i++ {
+			go s.posterWorker()
+		}
+	}
+}
+
+func (s *Service) posterWorker() {
+	for job := range s.posterQ {
+		if s.storage == nil || job.videoID <= 0 || job.remoteURL == "" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if localized, err := s.LocalizePoster(ctx, s.storage, job.remoteURL); err == nil && localized != "" {
+			_ = s.db.WithContext(ctx).Model(&domain.Video{}).Where("id = ?", job.videoID).Update("poster_url", localized).Error
+		}
+		cancel()
+	}
+}
+
+func (s *Service) enqueuePosterLocalize(videoID int64, remoteURL string) {
+	if s.posterQ == nil || videoID <= 0 || !strings.HasPrefix(strings.ToLower(remoteURL), "http") {
+		return
+	}
+	select {
+	case s.posterQ <- posterJob{videoID: videoID, remoteURL: remoteURL}:
+	default:
+		// Queue saturated; keep remote URL without blocking collection throughput
+	}
 }
 
 var noiseSuffixRe = regexp.MustCompile(`(?i)(\b(?:hd|bd|1080p|720p|4k|tc|ts|cam)\b|抢先版|中字|国语|粤语)`)
@@ -177,24 +213,48 @@ func (s *Service) FetchPageWithParam(ctx context.Context, apiURL, attachParam st
 	}
 	u.RawQuery = q.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "OpenVOD-Collector/1.0")
+	var body []byte
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			backoff := time.Duration(400*(1<<(attempt-1))) * time.Millisecond
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(backoff):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "OpenVOD-Collector/1.6")
 
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, err
+		resp, err := s.httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		status := resp.StatusCode
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if status >= 500 {
+			lastErr = fmt.Errorf("collector upstream status %d", status)
+			continue
+		}
+		if status >= 400 {
+			return nil, fmt.Errorf("collector upstream status %d", status)
+		}
+		body = raw
+		lastErr = nil
+		break
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("collector upstream status %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
-	if err != nil {
-		return nil, err
+	if lastErr != nil {
+		return nil, lastErr
 	}
 	trimmed := strings.TrimSpace(string(body))
 	if strings.HasPrefix(trimmed, "<") {
@@ -250,11 +310,7 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 	}
 
 	posterURL := strings.TrimSpace(item.VodPic)
-	if s.storage != nil && !rules.SkipPosterLocalize && posterURL != "" {
-		if localized, locErr := s.LocalizePoster(ctx, s.storage, posterURL); locErr == nil && localized != "" {
-			posterURL = localized
-		}
-	}
+	shouldLocalizePoster := s.storage != nil && !rules.SkipPosterLocalize && posterURL != ""
 
 	now := time.Now()
 	if findErr == gorm.ErrRecordNotFound {
@@ -292,6 +348,9 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 		if err = s.db.WithContext(ctx).Create(&video).Error; err != nil {
 			return false, false, err
 		}
+		if shouldLocalizePoster {
+			s.enqueuePosterLocalize(video.ID, posterURL)
+		}
 	} else if findErr != nil {
 		return false, false, findErr
 	} else {
@@ -312,6 +371,9 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 		}
 		if err = s.db.WithContext(ctx).Model(&video).Updates(updates).Error; err != nil {
 			return false, false, err
+		}
+		if shouldLocalizePoster && (rules.AllowsUpdate("poster_url") || video.PosterURL == "") && !video.IsFieldLocked("poster_url") {
+			s.enqueuePosterLocalize(video.ID, posterURL)
 		}
 	}
 
