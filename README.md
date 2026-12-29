@@ -25,13 +25,13 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 
 ### 与传统影视 CMS 核心对比
 
-| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.0) |
+| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.1) |
 | :--- | :--- | :--- |
 | **部署与资源占用** | 依赖 PHP-FPM + Nginx + 扩展配置 | **无 CGO 单二进制**（内嵌 Vue 3 管理后台）或 Docker Compose 一键编排，2C2G 轻松高并发 |
-| **剧集数据模型** | 超长字符串拼接（`第1集$url#第2集$url`） | **23 张规范化表**：独立剧集表支持单集 VIP、试看秒数、片头跳过、多字幕轨与精准增量更新 |
-| **视频源模式** | 偏重外链采集 | **双源统一引擎**：原生兼容 MacCMS JSON/XML 采集 + 自有片源直传/FFmpeg ABR 加密切片托管 |
-| **前台渲染生态** | 仅传统服务端模板 | **双模前台**：内置 Pongo2 SSR 主题（免编译 `.zip` 热换肤、极致 SEO）+ 官方 Headless Next.js 15 前台 |
-| **插件与后台安全** | 装盗版插件易留 Webshell、默认后台路径易扫爆 | **Goja JS 隔离沙箱**（域名白名单 + 超时熔断 + 独立 KV）+ 生产模式无默认密码 + 随机后台路径 + 2FA |
+| **剧集数据模型** | 超长字符串拼接（`第1集$url#第2集$url`） | **31 张规范化表**：独立剧集表支持单集 VIP、单部 TVOD 点播、试看秒数、片头跳过、多字幕轨与周更排期 |
+| **视频源与迁移生态** | 偏重外链采集 | **双源统一 + 应用商店**：兼容 MacCMS JSON/XML 采集 + 自有 FFmpeg ABR 托管 + **商店一键安装苹果CMS无损迁移器 & TVBox 源接口** |
+| **前台与留存体验** | 仅传统服务端模板 | **双模前台**：内置 Pongo2 SSR（含 **WebSocket 一起看放映厅**、周更追番表、精选专题影单、Schema.org JSON-LD）+ Next.js 15 |
+| **插件与后台安全** | 装盗版插件易留 Webshell、默认后台路径易扫爆 | **Goja JS 隔离沙箱 + 官方插件商店**（权限分级 + 域名白名单 + 超时熔断）+ 生产无默认密码 + 随机后台路径 + 2FA |
 
 ---
 
@@ -60,14 +60,18 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 - **HLS AES-128 动态加密与防盗链**：主密钥 AES-256-GCM 密文存储切片密钥；动态重写主/子播放清单并签发短期过期 HMAC 签名；未签名 `.ts` 分片与清单强制 `403` 拦截。
 - **自动封面截帧、预览雪碧图 (Sprite WebVTT) 与外挂字幕**：上传 `.srt` 字幕自动转换为 WebVTT 并挂载到剧集；通过 **SSE** 实时向后台推送 FFmpeg 转码进度条。
 
-### 4. 商业化闭环、插件生态与企业级安全
-- **商业化模块**：VIP 专享剧集鉴权、自定义免费试看秒数拦截、VIP/积分卡密批量生成与数据库事务原子核销、可视化广告位管理（首页/详情页/播放器上方）。
-- **Goja JS 安全插件沙箱**：支持后台上传 `.zip` 插件包、不停机启停热加载、在线 JSON 配置编辑；注入受限 `openvod` 沙箱对象（`on` Hook、`config`、`kv` 隔离存储、`http` 域名白名单、`log`），死循环脚本超时强制中断。
-- **高并发与安全防线**：
-  - 三端数据库原生支持：**PostgreSQL 16（首选）**、**MySQL 8.0**、**SQLite 3（单机零依赖）**。
-  - **内存 / Redis 7 双模引擎**：支持分布式点击量批量缓冲与 IP 滑动窗口防刷限流。
-  - **可插拔 Meilisearch 全文检索**：大库一键接入毫秒级中文容错检索。
-  - **安全加固**：生产模式不预置默认密码（强制通过 Web 安装向导初始化）、随机隐藏后台入口、管理员 **RFC 6238 TOTP 2FA 双因素认证**、Refresh Token、安全响应头与管理员操作审计日志。
+### 4. 官方插件应用商店 (Plugin Marketplace) — v1.1 新增
+OpenVOD 内置基于 Goja JS 沙箱权限模型的**官方应用商店**，保持核心极简的同时按需一键安装扩展能力：
+- **TVBox / 影视仓兼容源接口 (`tvbox-source`)**：一键安装即暴露 `/ext/tvbox-source/vod` 标准接口，支持 TVBox、影视仓、CatVod 客户端订阅及 Access Token 防盗链。
+- **苹果CMS v10 一键无损迁移器 (`maccms-v10-migrator`)**：支持直连旧站 MySQL 或导入离线 JSON 快照，自动拆分 `$$$/#/$` 为规范化多线路剧集表并支持 Dry-Run 演练预览。
+- **IndexNow / Bing SEO 自动推送 (`seo-indexnow-push`)**：影片发布自动提交搜索引擎加速收录。
+- **运维告警推送 (`webhook-notifier`)**：监听死链巡检、订单收款、转码完成事件，实时推送至 Telegram / 飞书 / 钉钉群机器人。
+
+### 5. 站长效率、高留存互动与全链路商业化
+- **站长效率套件**：内置 **TMDB 中文一键刮削**（自动拉取高清海报/背景图/演员/评分并加字段锁）、**工业级 SEO**（`/robots.txt`、5000 条/片分片 `/sitemap.xml`、详情页 Schema.org `Movie`/`TVSeries` JSON-LD）、**8 协程并发片源死链巡检**与**全站热搜 / 0 结果缺片洞察**。
+- **高留存观影体验**：**WebSocket 多人“一起看”放映厅 (`/party/{code}`)**（进度/暂停/倍速实时同步 + 聊天室）、**周一至周日追番追剧日历 (`/schedule`)** 与 **编辑精选专题影单 (`/topics`)**。
+- **商业化与裂变闭环**：在线订单系统（支持易支付 MD5 校验、Stripe HMAC-SHA256 Webhook 及后台确认）、**单部付费点播 (TVOD)**、VIP 试看拦截、卡密批量生成与原子核销、可视化广告位、**每日连签积分阶梯奖励**与**邀请好友裂变送 VIP**。
+- **高并发与安全防线**：PostgreSQL 16 / MySQL 8 / SQLite 3 三端原生支持、内存 / Redis 7 双模缓存限流、Meilisearch 毫秒级检索、生产模式强制 Web 安装向导、随机隐藏后台、管理员 **RFC 6238 TOTP 2FA** 与操作审计日志。
 
 ---
 
@@ -193,16 +197,17 @@ openvod/
 │   └── transcoder/             # 独立 FFmpeg 转码切片 Worker 节点
 ├── internal/
 │   ├── config/                 # YAML + 环境变量配置加载
-│   ├── domain/                 # 23 张核心表跨方言 GORM 模型
-│   ├── httpapi/                # Chi 路由网关、SSE 进度推送与防盗链中间件
+│   ├── domain/                 # 31 张核心表跨方言 GORM 模型
+│   ├── httpapi/                # Chi 路由网关、SEO、插件扩展路由与 SSE/WebSocket
 │   ├── infra/                  # 数据库(PG/MySQL/SQLite)、缓存(Memory/Redis)、存储(Local/S3)、安全(JWT/TOTP/SSRF/限流)
-│   ├── modules/                # 领域模块: catalog / playback / collector / media / identity / community / commerce / search
-│   ├── plugin/                 # Goja JS 隔离沙箱插件运行时与 ZIP 安装器
+│   ├── modules/                # 领域模块: catalog / playback / collector / media / scraper / seo / healthcheck / migrator / watchparty / identity / community / commerce / search
+│   ├── plugin/                 # Goja JS 隔离沙箱插件运行时、HostBridges 与官方商店安装器
 │   └── theme/                  # Pongo2 SSR 模板引擎、热切换与 ZIP 安装器
 ├── apps/
-│   ├── admin/                  # Vue 3 + TypeScript + Vite 管理控制台
+│   ├── admin/                  # Vue 3 + TypeScript + Vite 管理控制台（含应用商店与迁移向导）
 │   └── web-next/               # Headless Next.js 15 + hls.js 官方旗舰前台
-├── themes/default/             # 官方 OLED 暗夜默认主题
+├── store/                      # 官方插件应用商店目录（registry.json + tvbox-source / maccms-v10-migrator 等）
+├── themes/default/             # 官方 OLED 暗夜默认主题（含一起看 / 追番表 / 专题 / 成长中心）
 ├── plugins/example-seo-push/   # Goja 插件开发示例
 ├── migrations/                 # PostgreSQL / MySQL 8 / SQLite 三端 SQL DDL 脚本
 ├── deploy/                     # Dockerfile、Docker Compose、Caddyfile 与 Linux 一键安装脚本

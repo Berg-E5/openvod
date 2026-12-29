@@ -24,6 +24,7 @@ COPY --from=go-builder /out/openvod-server /usr/local/bin/openvod-server
 COPY --from=go-builder /out/openvod-transcoder /usr/local/bin/openvod-transcoder
 COPY themes ./themes
 COPY plugins ./plugins
+COPY store ./store
 COPY config.example.yaml ./config.yaml
 EXPOSE 8080
 ENTRYPOINT ["openvod-server", "-config", "/app/config.yaml"]

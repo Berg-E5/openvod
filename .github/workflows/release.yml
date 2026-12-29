@@ -38,7 +38,7 @@ jobs:
             mkdir -p "${STAGE}"
             CGO_ENABLED=0 GOOS=$GOOS GOARCH=$GOARCH go build -trimpath -ldflags="-s -w" -o "${STAGE}/openvod-server${EXT}" ./cmd/server
             CGO_ENABLED=0 GOOS=$GOOS GOARCH=$GOARCH go build -trimpath -ldflags="-s -w" -o "${STAGE}/openvod-transcoder${EXT}" ./cmd/transcoder
-            cp -r themes plugins migrations config.example.yaml LICENSE README.md "${STAGE}/"
+            cp -r themes plugins store migrations config.example.yaml LICENSE README.md "${STAGE}/"
             if [ "$GOOS" = "windows" ]; then
               (cd dist && zip -qr "${PKG}.zip" "${PKG}")
             else

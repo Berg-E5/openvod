@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.1.0 (2026-12-29) — 官方应用商店、生态增长与商业化大升级
+
+### 1. 官方插件应用商店 (Official Plugin Marketplace)
+- 升级 Goja JS 插件引擎：新增权限受控的宿主机桥接 (`HostBridges`)、公开扩展路由 (`openvod.route` -> `/ext/{pluginID}/*`)、管理员专用路由 (`openvod.adminRoute` -> `/api/v1/admin/plugins/{pluginID}/call/*`)，以及商店一键安装/卸载 (`store/registry.json` + `store/plugins/*`)
+- **4 款内置官方应用商店插件（按需一键安装，核心保持极致轻盈）**：
+  - `tvbox-source`：**TVBox / 影视仓兼容源接口**，安装后立即暴露 `/ext/tvbox-source/vod` 标准协议，支持 `ac=list` / `ac=detail` / 分类 / 关键词 / 多线路剧集与防盗链 Access Token
+  - `maccms-v10-migrator`：**苹果CMS v10 一键无损迁移器**，支持直连旧站 MySQL (`mac_type`/`mac_vod`/`mac_user`) 或导入离线 JSON 快照，自动将 `$$$/#/$` 拼接文本拆解为规范化多线路剧集表，支持 Dry-Run 演练预览与后台迁移向导 UI
+  - `seo-indexnow-push`：影片发布后自动向 IndexNow / Bing 提交 URL 加速收录
+  - `webhook-notifier`：监听死链巡检 (`health.dead_link`)、订单收款 (`order.paid`) 与转码完成 (`transcode.completed`)，实时推送到 Telegram / 飞书 / 钉钉群机器人
+
+### 2. 站长效率工具套件
+- **TMDB 智能刮削器**：影片编辑弹窗内置一键刮削，自动拉取 `zh-CN` 高清海报、背景剧照、演职员、类型、评分与剧情简介，并自动加字段锁防止后续采集覆盖
+- **工业级 SEO 套件**：自动生成 `/robots.txt`、千万级分片 Sitemap（`/sitemap.xml`、`/sitemap-pages.xml`、`/sitemap-videos-{page}.xml` 每片 5000 条）以及影片详情页 Schema.org `Movie` / `TVSeries` JSON-LD 结构化数据
+- **片源死链并发巡检器**：8 协程并发 SSRF 安全探活，自动校验 HTTP 2xx 与 `#EXTM3U` 响应头，统计线路健康度、落盘 `link_health_checks` 并自动触发插件告警钩子
+
+### 3. 高留存观影与运营体验
+- **WebSocket 一起看放映厅 (`/party/{code}`)**：一键发起多人同步放映室，实时同步播放 / 暂停 / 进度条拖拽 / 倍速与群聊弹幕
+- **追番 / 追剧周更日历 (`/schedule`)**：周一至周日可视化排期切换
+- **编辑精选专题影单 (`/topics`、`/topic/{slug}`)**：支持后台自定义专题封面、简介与精选片单关联
+- **全站热搜榜与缺片告警洞察 (`search_keywords`)**：自动记录用户搜索热度与 0 结果搜索词，精准发现站内缺片需求
+
+### 4. 商业化与裂变增长闭环
+- **在线订单与支付网关 (`orders`)**：支持易支付 (Epay MD5 签名校验)、Stripe (HMAC-SHA256 Webhook 校验) 及后台人工确认到账，原子发放 VIP / 积分 / 单部点播权益并触发 `order.paid` 插件钩子
+- **单部付费点播 (TVOD, `user_purchases`)**：支持按影片设置单独付费点播价（分），未购用户按试看秒数或付费墙拦截，支付成功后永久解锁观看
+- **每日连签奖励 (`user_checkins`)**：连续签到阶梯递增积分（基础 10 分 + 连签加成最高 40 分/日）
+- **邀请好友裂变 (`referrals`)**：专属邀请码与 `?ref=` 链接自动捕获，好友注册成功立即奖励邀请人 +3 天 VIP 与 +50 积分
+- 数据库扩展至 **31 张规范化表**，完整同步 PostgreSQL / MySQL 8 / SQLite 三端 `000003_v1_1_features.sql` 迁移脚本
+
+---
+
 ## v1.0.0 (2026-12-29) — General Availability (GA)
 
 ### 核心架构与高并发
