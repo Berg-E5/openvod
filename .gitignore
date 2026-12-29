@@ -1,0 +1,20 @@
+# Go & Build Artifacts
+/bin/
+/dist/
+*.exe
+*.out
+config.yaml
+.env
+data/
+
+# Node / Frontend
+node_modules/
+apps/web-next/.next/
+apps/web-next/out/
+apps/admin/dist/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

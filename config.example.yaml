@@ -1,0 +1,66 @@
+app:
+  name: "OpenVOD"
+  env: "development" # development | production
+  listen_addr: ":8080"
+  base_url: "http://localhost:8080"
+  admin_path: "/panel-openvod" # Change to a random path in production
+  enable_ssr: true
+  themes_dir: "./themes"
+  plugins_dir: "./plugins"
+  active_theme: "default"
+
+database:
+  # Supported drivers: postgres (recommended) | mysql | sqlite
+  driver: "sqlite"
+  dsn: "./data/openvod.db"
+  # PostgreSQL example:
+  # driver: "postgres"
+  # dsn: "host=127.0.0.1 user=openvod password=openvod dbname=openvod port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+  # MySQL 8 example:
+  # driver: "mysql"
+  # dsn: "openvod:openvod@tcp(127.0.0.1:3306)/openvod?charset=utf8mb4&parseTime=True&loc=Local"
+  max_open_conns: 25
+  max_idle_conns: 5
+
+redis:
+  enabled: false
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+
+search:
+  # Supported drivers: db (default PG/MySQL/SQLite) | meilisearch
+  driver: "db"
+  meili_host: "http://127.0.0.1:7700"
+  meili_api_key: ""
+  meili_index: "openvod_videos"
+
+storage:
+  # Supported drivers: local | s3
+  driver: "local"
+  local_dir: "./data/uploads"
+  public_base_url: "http://localhost:8080/media"
+  s3:
+    endpoint: ""
+    region: "auto"
+    bucket: "openvod-media"
+    access_key: ""
+    secret_key: ""
+    force_path_style: true
+
+security:
+  jwt_secret: "replace-with-32-byte-random-secret"
+  play_sign_secret: "replace-with-play-url-sign-secret"
+  play_sign_ttl_sec: 7200
+  rate_limit_per_minute: 300
+  auth_limit_per_minute: 20
+  cors_allowed_origins:
+    - "http://localhost:3000"
+    - "http://localhost:5173"
+
+transcoder:
+  ffmpeg_bin: "ffmpeg"
+  ffprobe_bin: "ffprobe"
+  work_dir: "./data/transcode_tmp"
+  hw_accel: "none" # none | nvenc | qsv | vaapi
+  concurrency: 2
