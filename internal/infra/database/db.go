@@ -1,0 +1,239 @@
+package database
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"github.com/Berg-E5/openvod/internal/config"
+	"github.com/Berg-E5/openvod/internal/domain"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
+	var dialector gorm.Dialector
+
+	switch strings.ToLower(cfg.Driver) {
+	case "postgres", "postgresql":
+		dialector = postgres.Open(cfg.DSN)
+	case "mysql":
+		dialector = mysql.Open(cfg.DSN)
+	case "sqlite", "sqlite3":
+		if dir := filepath.Dir(cfg.DSN); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, fmt.Errorf("create sqlite data dir: %w", err)
+			}
+		}
+		dialector = sqlite.Open(cfg.DSN)
+	default:
+		return nil, fmt.Errorf("unsupported database driver: %s (expected postgres|mysql|sqlite)", cfg.Driver)
+	}
+
+	db, err := gorm.Open(dialector, &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Warn),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open %s database: %w", cfg.Driver, err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.MaxOpenConns > 0 {
+		sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+	}
+	if cfg.MaxIdleConns > 0 {
+		sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
+	}
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+
+	return db, nil
+}
+
+func AutoMigrate(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&domain.Category{},
+		&domain.Video{},
+		&domain.Tag{},
+		&domain.VideoTag{},
+		&domain.PlaySource{},
+		&domain.User{},
+		&domain.MediaAsset{},
+		&domain.VideoEpisode{},
+		&domain.TranscodeJob{},
+		&domain.CollectSource{},
+		&domain.CollectMapping{},
+		&domain.CollectLog{},
+		&domain.UserHistory{},
+		&domain.UserFavorite{},
+		&domain.Danmaku{},
+		&domain.Comment{},
+		&domain.ThemeRecord{},
+		&domain.PluginRecord{},
+		&domain.PluginKV{},
+		&domain.SystemSetting{},
+		&domain.RedeemCard{},
+		&domain.AdSlot{},
+		&domain.AuditLog{},
+	)
+}
+
+// SeedDefaults initializes starter categories, play sources, default theme and ad slots.
+// Only in non-production (development) mode does it seed a default admin account and demo video;
+// production launches must complete the Web Setup Wizard to set custom credentials.
+func SeedDefaults(db *gorm.DB, seedDevDemo bool) error {
+	var catCount int64
+	if err := db.Model(&domain.Category{}).Count(&catCount).Error; err != nil {
+		return err
+	}
+	if catCount > 0 {
+		return nil
+	}
+
+	categories := []domain.Category{
+		{
+			Name: "电影", Slug: "movie", SortOrder: 1, IsVisible: true,
+			FilterSchema: domain.JSONMap{
+				"genres":  []string{"科幻", "动作", "悬疑", "喜剧", "剧情", "动画"},
+				"regions": []string{"中国大陆", "中国香港", "美国", "日本", "韩国", "欧洲"},
+				"years":   []int{2026, 2025, 2024, 2023, 2022, 2021},
+			},
+		},
+		{
+			Name: "电视剧", Slug: "series", SortOrder: 2, IsVisible: true,
+			FilterSchema: domain.JSONMap{
+				"genres":  []string{"都市", "古装", "悬疑", "科幻", "爱情"},
+				"regions": []string{"中国大陆", "美国", "韩国", "日本", "英国"},
+				"years":   []int{2026, 2025, 2024, 2023, 2022},
+			},
+		},
+		{
+			Name: "动漫", Slug: "anime", SortOrder: 3, IsVisible: true,
+			FilterSchema: domain.JSONMap{
+				"genres":  []string{"热血", "奇幻", "科幻", "日常", "治愈"},
+				"regions": []string{"日本", "中国大陆", "欧美"},
+				"years":   []int{2026, 2025, 2024, 2023},
+			},
+		},
+		{
+			Name: "综艺", Slug: "variety", SortOrder: 4, IsVisible: true,
+			FilterSchema: domain.JSONMap{
+				"genres":  []string{"真人秀", "脱口秀", "音乐", "访谈"},
+				"regions": []string{"中国大陆", "韩国", "欧美"},
+				"years":   []int{2026, 2025, 2024},
+			},
+		},
+	}
+	if err := db.Create(&categories).Error; err != nil {
+		return err
+	}
+
+	sources := []domain.PlaySource{
+		{
+			Code: "self_hls", Name: "自有极速线路", SourceType: domain.SourceTypeHostedHLS,
+			ParserConfig: domain.JSONMap{"mode": "direct_hls"}, SortOrder: 1, IsEnabled: true,
+			Remarks: "FFmpeg 自有切片与对象存储分发线路",
+		},
+		{
+			Code: "demo_m3u8", Name: "标准 M3U8 采集线路", SourceType: domain.SourceTypeExternalM3U8,
+			ParserConfig: domain.JSONMap{"mode": "direct_hls", "enable_ad_filter": false}, SortOrder: 2, IsEnabled: true,
+			Remarks: "兼容 MacCMS 规范的外链 M3U8 线路",
+		},
+	}
+	if err := db.Create(&sources).Error; err != nil {
+		return err
+	}
+
+	defaultTheme := domain.ThemeRecord{
+		ID:      "default",
+		Name:    "Cinema Dark 默认暗夜主题",
+		Version: "1.0.0",
+		Engine:  "pongo2",
+		Author:  "OpenVOD Team",
+		SettingsValues: domain.JSONMap{
+			"site_title":    "OpenVOD 影院",
+			"primary_color": "#E11D48",
+			"hero_limit":    6,
+		},
+		IsActive:    true,
+		InstalledAt: time.Now(),
+	}
+	_ = db.Create(&defaultTheme).Error
+
+	defaultAds := []domain.AdSlot{
+		{SlotKey: "home_top", Name: "首页顶部横幅广告位", HTMLCode: "", IsEnabled: false},
+		{SlotKey: "detail_banner", Name: "详情页中部广告位", HTMLCode: "", IsEnabled: false},
+		{SlotKey: "player_top", Name: "播放器上方公告/广告位", HTMLCode: "", IsEnabled: false},
+	}
+	for _, ad := range defaultAds {
+		_ = db.FirstOrCreate(&ad, domain.AdSlot{SlotKey: ad.SlotKey}).Error
+	}
+
+	if !seedDevDemo {
+		return nil
+	}
+
+	// Development-only starter admin (admin / openvod123) and legal Blender demo stream.
+	hash, err := bcrypt.GenerateFromPassword([]byte("openvod123"), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	admin := domain.User{
+		Username:     "admin",
+		Email:        "admin@openvod.local",
+		Nickname:     "超级管理员",
+		PasswordHash: string(hash),
+		Role:         "super_admin",
+		Status:       1,
+	}
+	if err := db.Create(&admin).Error; err != nil {
+		return err
+	}
+
+	now := time.Now()
+	demoVideo := domain.Video{
+		CategoryID:      categories[0].ID,
+		Slug:            "big-buck-bunny-hls-demo",
+		Title:           "Big Buck Bunny（开源测试片）",
+		NormalizedTitle: "big buck bunny",
+		SubTitle:        "OpenVOD 双模前台与 HLS 播放器演示影片",
+		PosterURL:       "https://peach.blender.org/wp-content/uploads/title_anouncement.jpg",
+		BackdropURL:     "https://peach.blender.org/wp-content/uploads/bbb-splash.png",
+		Synopsis:        "Blender 基金会开源动画短片，用于演示 OpenVOD CMS 规范化剧集表、多线路切换、Go 内置 SSR 模板渲染与 Headless Next.js 前台接口联调。",
+		ReleaseYear:     2026,
+		Region:          "欧洲",
+		Language:        "英语",
+		Directors:       domain.StringSlice{"Sacha Goedegebure"},
+		Actors:          domain.StringSlice{"Blender Foundation"},
+		Genres:          domain.StringSlice{"动画", "喜剧"},
+		Remarks:         "1080P HLS",
+		IsCompleted:     true,
+		Rating:          9.2,
+		HitsTotal:       1280,
+		Status:          domain.VideoStatusPublished,
+		IsFeatured:      true,
+		PublishedAt:     now,
+	}
+	if err := db.Create(&demoVideo).Error; err != nil {
+		return err
+	}
+
+	demoEpisode := domain.VideoEpisode{
+		VideoID:     demoVideo.ID,
+		SourceID:    sources[1].ID,
+		EpisodeNo:   1,
+		Title:       "HD 正片",
+		PlayURL:     "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+		DurationSec: 596,
+		SortOrder:   1,
+	}
+	return db.Create(&demoEpisode).Error
+}

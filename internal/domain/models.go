@@ -1,0 +1,439 @@
+package domain
+
+import (
+	"database/sql/driver"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// StringSlice provides cross-dialect JSON array storage (PostgreSQL JSONB / MySQL JSON / SQLite TEXT).
+type StringSlice []string
+
+func (s StringSlice) Value() (driver.Value, error) {
+	if s == nil {
+		return "[]", nil
+	}
+	b, err := json.Marshal(s)
+	return string(b), err
+}
+
+func (s *StringSlice) Scan(value any) error {
+	if value == nil {
+		*s = StringSlice{}
+		return nil
+	}
+	var raw []byte
+	switch v := value.(type) {
+	case []byte:
+		raw = v
+	case string:
+		raw = []byte(v)
+	default:
+		return fmt.Errorf("unsupported StringSlice scan type %T", value)
+	}
+	if len(raw) == 0 {
+		*s = StringSlice{}
+		return nil
+	}
+	return json.Unmarshal(raw, s)
+}
+
+// JSONMap provides cross-dialect JSON object storage.
+type JSONMap map[string]any
+
+func (m JSONMap) Value() (driver.Value, error) {
+	if m == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(m)
+	return string(b), err
+}
+
+func (m *JSONMap) Scan(value any) error {
+	if value == nil {
+		*m = JSONMap{}
+		return nil
+	}
+	var raw []byte
+	switch v := value.(type) {
+	case []byte:
+		raw = v
+	case string:
+		raw = []byte(v)
+	default:
+		return fmt.Errorf("unsupported JSONMap scan type %T", value)
+	}
+	if len(raw) == 0 {
+		*m = JSONMap{}
+		return nil
+	}
+	return json.Unmarshal(raw, m)
+}
+
+type Category struct {
+	ID             int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	ParentID       int64     `gorm:"not null;default:0;index:idx_categories_parent_sort" json:"parent_id"`
+	Name           string    `gorm:"size:64;not null" json:"name"`
+	Slug           string    `gorm:"size:64;not null;uniqueIndex" json:"slug"`
+	Icon           string    `gorm:"size:128;not null;default:''" json:"icon"`
+	SortOrder      int       `gorm:"not null;default:0;index:idx_categories_parent_sort" json:"sort_order"`
+	IsVisible      bool      `gorm:"not null;default:true" json:"is_visible"`
+	FilterSchema   JSONMap   `gorm:"type:text;not null" json:"filter_schema"`
+	SEOTitle       string    `gorm:"column:seo_title;size:255;not null;default:''" json:"seo_title"`
+	SEOKeywords    string    `gorm:"column:seo_keywords;size:255;not null;default:''" json:"seo_keywords"`
+	SEODescription string    `gorm:"column:seo_description;type:text" json:"seo_description"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+const (
+	VideoStatusDraft         int16 = 0
+	VideoStatusPublished     int16 = 1
+	VideoStatusOffline       int16 = 2
+	VideoStatusPendingReview int16 = 3
+)
+
+type Video struct {
+	ID              int64          `gorm:"primaryKey;autoIncrement" json:"id"`
+	CategoryID      int64          `gorm:"not null;index:idx_videos_filter" json:"category_id"`
+	Category        *Category      `gorm:"foreignKey:CategoryID" json:"category,omitempty"`
+	Slug            string         `gorm:"size:160;not null;uniqueIndex" json:"slug"`
+	Title           string         `gorm:"size:255;not null;index" json:"title"`
+	NormalizedTitle string         `gorm:"size:255;not null;index:idx_videos_dedup" json:"normalized_title"`
+	SubTitle        string         `gorm:"size:255;not null;default:''" json:"sub_title"`
+	Aliases         StringSlice    `gorm:"type:text;not null" json:"aliases"`
+	PosterURL       string         `gorm:"column:poster_url;size:512;not null;default:''" json:"poster_url"`
+	BackdropURL     string         `gorm:"column:backdrop_url;size:512;not null;default:''" json:"backdrop_url"`
+	Synopsis        string         `gorm:"type:text" json:"synopsis"`
+	ReleaseYear     int16          `gorm:"not null;default:0;index:idx_videos_dedup;index:idx_videos_filter" json:"release_year"`
+	Region          string         `gorm:"size:64;not null;default:'';index:idx_videos_filter" json:"region"`
+	Language        string         `gorm:"size:64;not null;default:''" json:"language"`
+	Directors       StringSlice    `gorm:"type:text;not null" json:"directors"`
+	Actors          StringSlice    `gorm:"type:text;not null" json:"actors"`
+	Genres          StringSlice    `gorm:"type:text;not null" json:"genres"`
+	Remarks         string         `gorm:"size:128;not null;default:''" json:"remarks"`
+	IsCompleted     bool           `gorm:"not null;default:false" json:"is_completed"`
+	Rating          float64        `gorm:"type:decimal(3,1);not null;default:0" json:"rating"`
+	RatingCount     int            `gorm:"not null;default:0" json:"rating_count"`
+	HitsTotal       int64          `gorm:"not null;default:0;index" json:"hits_total"`
+	HitsDay         int64          `gorm:"not null;default:0" json:"hits_day"`
+	HitsWeek        int64          `gorm:"not null;default:0" json:"hits_week"`
+	HitsMonth       int64          `gorm:"not null;default:0" json:"hits_month"`
+	TMDBID          string         `gorm:"column:tmdb_id;size:32;not null;default:'';index" json:"tmdb_id"`
+	DoubanID        string         `gorm:"column:douban_id;size:32;not null;default:'';index" json:"douban_id"`
+	IMDBID          string         `gorm:"column:imdb_id;size:32;not null;default:''" json:"imdb_id"`
+	LockedFields    StringSlice    `gorm:"column:locked_fields;type:text;not null" json:"locked_fields"`
+	SEOTitle        string         `gorm:"column:seo_title;size:255;not null;default:''" json:"seo_title"`
+	SEOKeywords     string         `gorm:"column:seo_keywords;size:255;not null;default:''" json:"seo_keywords"`
+	SEODescription  string         `gorm:"column:seo_description;type:text" json:"seo_description"`
+	Status          int16          `gorm:"not null;default:1;index:idx_videos_filter" json:"status"`
+	IsFeatured      bool           `gorm:"not null;default:false" json:"is_featured"`
+	PublishedAt     time.Time      `json:"published_at"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+	DeletedAt       gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+func (v *Video) IsFieldLocked(field string) bool {
+	for _, f := range v.LockedFields {
+		if f == field {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	SourceTypeHostedHLS    = "hosted_hls"
+	SourceTypeExternalM3U8 = "external_m3u8"
+	SourceTypeParserJSON   = "parser_json"
+	SourceTypeParserIframe = "parser_iframe"
+)
+
+type PlaySource struct {
+	ID           int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Code         string    `gorm:"size:64;not null;uniqueIndex" json:"code"`
+	Name         string    `gorm:"size:64;not null" json:"name"`
+	SourceType   string    `gorm:"size:32;not null" json:"source_type"`
+	ParserConfig JSONMap   `gorm:"type:text;not null" json:"parser_config"`
+	SortOrder    int       `gorm:"not null;default:0" json:"sort_order"`
+	IsEnabled    bool      `gorm:"not null;default:true" json:"is_enabled"`
+	Remarks      string    `gorm:"size:255;not null;default:''" json:"remarks"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type MediaAsset struct {
+	ID                         int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Title                      string    `gorm:"size:255;not null" json:"title"`
+	FileHash                   string    `gorm:"size:64;not null;uniqueIndex" json:"file_hash"`
+	StorageDriver              string    `gorm:"size:32;not null;default:'local'" json:"storage_driver"`
+	Bucket                     string    `gorm:"size:128;not null;default:''" json:"bucket"`
+	SourceKey                  string    `gorm:"size:512;not null;default:''" json:"source_key"`
+	MasterM3U8Key              string    `gorm:"column:master_m3u8_key;size:512;not null;default:''" json:"master_m3u8_key"`
+	PosterKey                  string    `gorm:"column:poster_key;size:512;not null;default:''" json:"poster_key"`
+	SpriteVTTKey               string    `gorm:"column:sprite_vtt_key;size:512;not null;default:''" json:"sprite_vtt_key"`
+	SpriteImgKey               string    `gorm:"column:sprite_img_key;size:512;not null;default:''" json:"sprite_img_key"`
+	Renditions                 JSONMap   `gorm:"column:renditions;type:text;not null" json:"renditions"`
+	HLSKeyID                   string    `gorm:"column:hls_key_id;size:64;not null;default:''" json:"hls_key_id"`
+	HLSKeyCipher               string    `gorm:"column:hls_key_cipher;size:255;not null;default:''" json:"-"`
+	VideoCodec                 string    `gorm:"size:32;not null;default:''" json:"video_codec"`
+	AudioCodec                 string    `gorm:"size:32;not null;default:''" json:"audio_codec"`
+	Width                      int       `gorm:"not null;default:0" json:"width"`
+	Height                     int       `gorm:"not null;default:0" json:"height"`
+	DurationSec                int       `gorm:"not null;default:0" json:"duration_sec"`
+	FileSize                   int64     `gorm:"not null;default:0" json:"file_size"`
+	TranscodeStatus            int16     `gorm:"not null;default:0;index" json:"transcode_status"`
+	DeleteSourceAfterTranscode bool      `gorm:"not null;default:false" json:"delete_source_after_transcode"`
+	UploadedBy                 *int64    `json:"uploaded_by,omitempty"`
+	CreatedAt                  time.Time `json:"created_at"`
+	UpdatedAt                  time.Time `json:"updated_at"`
+}
+
+type VideoEpisode struct {
+	ID            int64       `gorm:"primaryKey;autoIncrement" json:"id"`
+	VideoID       int64       `gorm:"not null;uniqueIndex:uk_ep_video_source_no;index:idx_ep_lookup" json:"video_id"`
+	SourceID      int64       `gorm:"not null;uniqueIndex:uk_ep_video_source_no;index:idx_ep_lookup" json:"source_id"`
+	Source        *PlaySource `gorm:"foreignKey:SourceID" json:"source,omitempty"`
+	AssetID       *int64      `json:"asset_id,omitempty"`
+	Asset         *MediaAsset `gorm:"foreignKey:AssetID" json:"asset,omitempty"`
+	EpisodeNo     int         `gorm:"not null;default:1;uniqueIndex:uk_ep_video_source_no" json:"episode_no"`
+	Title         string      `gorm:"size:128;not null" json:"title"`
+	PlayURL       string      `gorm:"column:play_url;type:text;not null" json:"play_url"`
+	Subtitles     JSONMap     `gorm:"column:subtitles;type:text;not null" json:"subtitles"`
+	DurationSec   int         `gorm:"column:duration_sec;not null;default:0" json:"duration_sec"`
+	IntroEndSec   int         `gorm:"column:intro_end_sec;not null;default:0" json:"intro_end_sec"`
+	OutroStartSec int         `gorm:"column:outro_start_sec;not null;default:0" json:"outro_start_sec"`
+	IsVIP         bool        `gorm:"column:is_vip;not null;default:false" json:"is_vip"`
+	PreviewSec    int         `gorm:"not null;default:0" json:"preview_sec"`
+	SortOrder     int         `gorm:"not null;default:0;index:idx_ep_lookup" json:"sort_order"`
+	RawHash       string      `gorm:"size:64;not null;default:''" json:"raw_hash"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
+}
+
+type TranscodeJob struct {
+	ID             int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	AssetID        int64      `gorm:"not null;index" json:"asset_id"`
+	Preset         string     `gorm:"size:64;not null;default:'auto_remux'" json:"preset"`
+	EncryptHLS     bool       `gorm:"column:encrypt_hls;not null;default:false" json:"encrypt_hls"`
+	GenerateSprite bool       `gorm:"column:generate_sprite;not null;default:true" json:"generate_sprite"`
+	Status         string     `gorm:"column:status;size:32;not null;default:'pending';index" json:"status"`
+	ProgressPct    int16      `gorm:"column:progress_pct;not null;default:0" json:"progress_pct"`
+	WorkerID       string     `gorm:"column:worker_id;size:128;not null;default:''" json:"worker_id"`
+	HWAccel        string     `gorm:"column:hw_accel;size:32;not null;default:'none'" json:"hw_accel"`
+	Attempts       int16      `gorm:"not null;default:0" json:"attempts"`
+	MaxAttempts    int16      `gorm:"not null;default:3" json:"max_attempts"`
+	ErrorMessage   string     `gorm:"type:text" json:"error_message"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+type CollectSource struct {
+	ID           int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name         string     `gorm:"size:128;not null" json:"name"`
+	APIURL       string     `gorm:"column:api_url;size:512;not null" json:"api_url"`
+	Protocol     string     `gorm:"column:protocol;size:32;not null;default:'maccms_json'" json:"protocol"`
+	PluginID     string     `gorm:"column:plugin_id;size:64;not null;default:''" json:"plugin_id"`
+	AuthHeaders  JSONMap    `gorm:"column:auth_headers;type:text;not null" json:"auth_headers"`
+	ProxyURL     string     `gorm:"column:proxy_url;size:255;not null;default:''" json:"proxy_url"`
+	RateLimitQPS int        `gorm:"column:rate_limit_qps;not null;default:5" json:"rate_limit_qps"`
+	SyncPolicy   JSONMap    `gorm:"type:text;not null" json:"sync_policy"`
+	CronExpr     string     `gorm:"size:64;not null;default:''" json:"cron_expr"`
+	IsEnabled    bool       `gorm:"not null;default:true" json:"is_enabled"`
+	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+	LastCursor   string     `gorm:"size:128;not null;default:''" json:"last_cursor"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+type CollectMapping struct {
+	ID              int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	CollectSourceID int64  `gorm:"not null;uniqueIndex:uk_collect_map" json:"collect_source_id"`
+	RemoteTypeID    string `gorm:"size:64;not null;uniqueIndex:uk_collect_map" json:"remote_type_id"`
+	RemoteTypeName  string `gorm:"size:128;not null;default:''" json:"remote_type_name"`
+	LocalCategoryID int64  `gorm:"not null" json:"local_category_id"`
+}
+
+type CollectLog struct {
+	ID              int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	CollectSourceID int64      `gorm:"not null;index" json:"collect_source_id"`
+	TriggerType     string     `gorm:"size:32;not null;default:'manual'" json:"trigger_type"`
+	HoursWindow     int        `gorm:"not null;default:24" json:"hours_window"`
+	Status          string     `gorm:"size:32;not null;default:'running'" json:"status"`
+	CurrentPage     int        `gorm:"not null;default:0" json:"current_page"`
+	TotalPages      int        `gorm:"not null;default:0" json:"total_pages"`
+	CreatedCount    int        `gorm:"not null;default:0" json:"created_count"`
+	UpdatedCount    int        `gorm:"not null;default:0" json:"updated_count"`
+	SkippedCount    int        `gorm:"not null;default:0" json:"skipped_count"`
+	FailedCount     int        `gorm:"not null;default:0" json:"failed_count"`
+	ErrorSummary    string     `gorm:"type:text" json:"error_summary"`
+	StartedAt       time.Time  `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+}
+
+type User struct {
+	ID           int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	Username     string     `gorm:"size:64;not null;uniqueIndex" json:"username"`
+	Email        string     `gorm:"size:128;not null;uniqueIndex" json:"email"`
+	Nickname     string     `gorm:"size:64;not null;default:''" json:"nickname"`
+	AvatarURL    string     `gorm:"column:avatar_url;size:512;not null;default:''" json:"avatar_url"`
+	PasswordHash string     `gorm:"column:password_hash;size:255;not null" json:"-"`
+	Role         string     `gorm:"column:role;size:32;not null;default:'member'" json:"role"`
+	VIPLevel     int16      `gorm:"column:vip_level;not null;default:0" json:"vip_level"`
+	VIPExpireAt  *time.Time `gorm:"column:vip_expire_at" json:"vip_expire_at,omitempty"`
+	Points       int        `gorm:"column:points;not null;default:0" json:"points"`
+	TOTPSecret   string     `gorm:"column:totp_secret;size:255;not null;default:''" json:"-"`
+	TOTPEnabled  bool       `gorm:"column:totp_enabled;not null;default:false" json:"totp_enabled"`
+	Status       int16      `gorm:"column:status;not null;default:1" json:"status"`
+	LastLoginAt  *time.Time `gorm:"column:last_login_at" json:"last_login_at,omitempty"`
+	LastLoginIP  string     `gorm:"column:last_login_ip;size:64;not null;default:''" json:"last_login_ip"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+type ThemeRecord struct {
+	ID             string    `gorm:"size:64;primaryKey" json:"id"`
+	Name           string    `gorm:"size:128;not null" json:"name"`
+	Version        string    `gorm:"size:32;not null;default:'1.0.0'" json:"version"`
+	Engine         string    `gorm:"size:32;not null;default:'pongo2'" json:"engine"`
+	Author         string    `gorm:"size:64;not null;default:''" json:"author"`
+	Manifest       JSONMap   `gorm:"type:text;not null" json:"manifest"`
+	SettingsValues JSONMap   `gorm:"type:text;not null" json:"settings_values"`
+	IsActive       bool      `gorm:"not null;default:false" json:"is_active"`
+	InstalledAt    time.Time `json:"installed_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+func (ThemeRecord) TableName() string { return "themes" }
+
+type PluginRecord struct {
+	ID           string    `gorm:"size:64;primaryKey" json:"id"`
+	Name         string    `gorm:"size:128;not null" json:"name"`
+	Version      string    `gorm:"size:32;not null;default:'1.0.0'" json:"version"`
+	Runtime      string    `gorm:"size:32;not null;default:'goja_js'" json:"runtime"`
+	Manifest     JSONMap   `gorm:"type:text;not null" json:"manifest"`
+	ConfigValues JSONMap   `gorm:"type:text;not null" json:"config_values"`
+	IsEnabled    bool      `gorm:"not null;default:false" json:"is_enabled"`
+	InstalledAt  time.Time `json:"installed_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (PluginRecord) TableName() string { return "plugins" }
+
+type PluginKV struct {
+	PluginID  string    `gorm:"size:64;primaryKey" json:"plugin_id"`
+	K         string    `gorm:"column:k;size:128;primaryKey" json:"k"`
+	V         JSONMap   `gorm:"column:v;type:text;not null" json:"v"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (PluginKV) TableName() string { return "plugin_kv" }
+
+type Tag struct {
+	ID         int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name       string    `gorm:"size:64;not null" json:"name"`
+	Slug       string    `gorm:"size:64;not null;uniqueIndex" json:"slug"`
+	TagType    string    `gorm:"size:32;not null;default:'genre'" json:"tag_type"`
+	VideoCount int       `gorm:"not null;default:0" json:"video_count"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type VideoTag struct {
+	TagID   int64 `gorm:"primaryKey" json:"tag_id"`
+	VideoID int64 `gorm:"primaryKey;index" json:"video_id"`
+}
+
+type UserHistory struct {
+	ID          int64         `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID      int64         `gorm:"not null;uniqueIndex:uk_uh_user_video;index:idx_uh_recent" json:"user_id"`
+	VideoID     int64         `gorm:"not null;uniqueIndex:uk_uh_user_video" json:"video_id"`
+	Video       *Video        `gorm:"foreignKey:VideoID" json:"video,omitempty"`
+	EpisodeID   int64         `gorm:"not null" json:"episode_id"`
+	Episode     *VideoEpisode `gorm:"foreignKey:EpisodeID" json:"episode,omitempty"`
+	ProgressSec int           `gorm:"not null;default:0" json:"progress_sec"`
+	DurationSec int           `gorm:"not null;default:0" json:"duration_sec"`
+	UpdatedAt   time.Time     `gorm:"index:idx_uh_recent" json:"updated_at"`
+}
+
+type UserFavorite struct {
+	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID    int64     `gorm:"not null;uniqueIndex:uk_uf_user_video" json:"user_id"`
+	VideoID   int64     `gorm:"not null;uniqueIndex:uk_uf_user_video" json:"video_id"`
+	Video     *Video    `gorm:"foreignKey:VideoID" json:"video,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Danmaku struct {
+	ID         int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	EpisodeID  int64     `gorm:"not null;index:idx_dm_ep" json:"episode_id"`
+	UserID     *int64    `json:"user_id,omitempty"`
+	TimeOffset float64   `gorm:"type:decimal(10,3);not null;default:0;index:idx_dm_ep" json:"time_offset"`
+	Color      string    `gorm:"size:16;not null;default:'#FFFFFF'" json:"color"`
+	Mode       int16     `gorm:"not null;default:0" json:"mode"`
+	Content    string    `gorm:"size:255;not null" json:"content"`
+	IPHash     string    `gorm:"column:ip_hash;size:64;not null;default:''" json:"-"`
+	Status     int16     `gorm:"not null;default:1;index:idx_dm_ep" json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (Danmaku) TableName() string { return "danmaku" }
+
+type Comment struct {
+	ID         int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	VideoID    *int64    `gorm:"index:idx_cmt_video" json:"video_id,omitempty"`
+	UserID     *int64    `json:"user_id,omitempty"`
+	ParentID   int64     `gorm:"not null;default:0" json:"parent_id"`
+	AuthorName string    `gorm:"size:64;not null;default:''" json:"author_name"`
+	Content    string    `gorm:"type:text;not null" json:"content"`
+	Rating     int16     `gorm:"not null;default:0" json:"rating"`
+	LikesCount int       `gorm:"not null;default:0" json:"likes_count"`
+	IPHash     string    `gorm:"column:ip_hash;size:64;not null;default:''" json:"-"`
+	Status     int16     `gorm:"not null;default:1;index:idx_cmt_video" json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type SystemSetting struct {
+	GroupName string    `gorm:"column:group_name;size:64;primaryKey" json:"group_name"`
+	KeyName   string    `gorm:"column:key_name;size:64;primaryKey" json:"key_name"`
+	ValueJSON JSONMap   `gorm:"column:value_json;type:text;not null" json:"value_json"`
+	IsSecret  bool      `gorm:"column:is_secret;not null;default:false" json:"is_secret"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// --- V1.0 GA Commercialization & Security Models ---
+
+type RedeemCard struct {
+	ID        int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	Code      string     `gorm:"column:code;size:64;not null;uniqueIndex" json:"code"`
+	CardType  string     `gorm:"column:card_type;size:32;not null;default:'vip_days'" json:"card_type"` // vip_days | points
+	Value     int        `gorm:"column:value;not null;default:30" json:"value"`
+	BatchNo   string     `gorm:"column:batch_no;size:64;not null;default:'';index" json:"batch_no"`
+	UsedBy    *int64     `gorm:"column:used_by" json:"used_by,omitempty"`
+	UsedAt    *time.Time `gorm:"column:used_at" json:"used_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+type AdSlot struct {
+	SlotKey   string    `gorm:"column:slot_key;size:64;primaryKey" json:"slot_key"`
+	Name      string    `gorm:"column:name;size:128;not null" json:"name"`
+	HTMLCode  string    `gorm:"column:html_code;type:text;not null" json:"html_code"`
+	IsEnabled bool      `gorm:"column:is_enabled;not null;default:false" json:"is_enabled"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type AuditLog struct {
+	ID        int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID    int64     `gorm:"column:user_id;not null;default:0;index" json:"user_id"`
+	Username  string    `gorm:"column:username;size:64;not null;default:''" json:"username"`
+	Action    string    `gorm:"column:action;size:64;not null;index" json:"action"`
+	Target    string    `gorm:"column:target;size:128;not null;default:''" json:"target"`
+	IP        string    `gorm:"column:ip;size:64;not null;default:''" json:"ip"`
+	Detail    string    `gorm:"column:detail;type:text;not null" json:"detail"`
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+}

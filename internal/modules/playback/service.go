@@ -1,0 +1,178 @@
+package playback
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+
+	"github.com/Berg-E5/openvod/internal/domain"
+	"github.com/Berg-E5/openvod/internal/infra/security"
+	"github.com/Berg-E5/openvod/internal/infra/storage"
+	"github.com/Berg-E5/openvod/internal/plugin"
+	"gorm.io/gorm"
+)
+
+var ErrVIPRequired = errors.New("该剧集为 VIP 专享内容，请开通会员或兑换卡密后观看")
+
+type Service struct {
+	db      *gorm.DB
+	storage storage.Driver
+	signer  *security.URLSigner
+	plugins *plugin.Manager
+}
+
+func NewService(db *gorm.DB, store storage.Driver, signer *security.URLSigner, plugins *plugin.Manager) *Service {
+	return &Service{
+		db:      db,
+		storage: store,
+		signer:  signer,
+		plugins: plugins,
+	}
+}
+
+type PlaybackInfo struct {
+	Mode          string         `json:"mode"` // hls | iframe | mp4
+	URL           string         `json:"url"`
+	IframeURL     string         `json:"iframe_url"`
+	VIPRequired   bool           `json:"vip_required"`
+	PreviewOnly   bool           `json:"preview_only"`
+	PreviewSec    int            `json:"preview_sec"`
+	SpriteVTT     string         `json:"sprite_vtt"`
+	IntroEndSec   int            `json:"intro_end_sec"`
+	OutroStartSec int            `json:"outro_start_sec"`
+	Subtitles     domain.JSONMap `json:"subtitles"`
+}
+
+type PlayManifest struct {
+	VideoID       int64        `json:"video_id"`
+	VideoTitle    string       `json:"video_title"`
+	VideoSlug     string       `json:"video_slug"`
+	EpisodeID     int64        `json:"episode_id"`
+	EpisodeTitle  string       `json:"episode_title"`
+	SourceCode    string       `json:"source_code"`
+	SourceName    string       `json:"source_name"`
+	SourceType    string       `json:"source_type"`
+	Playback      PlaybackInfo `json:"playback"`
+	NextEpisodeID int64        `json:"next_episode_id"`
+}
+
+func (s *Service) ResolvePlayback(ctx context.Context, episodeID int64) (*PlayManifest, error) {
+	return s.ResolvePlaybackForUser(ctx, episodeID, nil)
+}
+
+func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, viewer *domain.User) (*PlayManifest, error) {
+	var ep domain.VideoEpisode
+	if err := s.db.WithContext(ctx).
+		Preload("Source").
+		Preload("Asset").
+		First(&ep, episodeID).Error; err != nil {
+		return nil, err
+	}
+
+	var video domain.Video
+	if err := s.db.WithContext(ctx).First(&video, ep.VideoID).Error; err != nil {
+		return nil, err
+	}
+
+	if ep.Source == nil {
+		return nil, fmt.Errorf("episode %d missing play source", ep.ID)
+	}
+
+	isActiveVIP := false
+	if viewer != nil {
+		if viewer.Role == "super_admin" || viewer.Role == "editor" {
+			isActiveVIP = true
+		} else if viewer.VIPExpireAt != nil && viewer.VIPExpireAt.After(time.Now()) {
+			isActiveVIP = true
+		}
+	}
+
+	previewOnly := false
+	previewSec := 0
+	if ep.IsVIP && !isActiveVIP {
+		if ep.PreviewSec > 0 {
+			previewOnly = true
+			previewSec = ep.PreviewSec
+		} else {
+			return nil, ErrVIPRequired
+		}
+	}
+
+	pb := PlaybackInfo{
+		Mode:          "hls",
+		URL:           ep.PlayURL,
+		VIPRequired:   ep.IsVIP,
+		PreviewOnly:   previewOnly,
+		PreviewSec:    previewSec,
+		IntroEndSec:   ep.IntroEndSec,
+		OutroStartSec: ep.OutroStartSec,
+		Subtitles:     ep.Subtitles,
+	}
+
+	switch ep.Source.SourceType {
+	case domain.SourceTypeHostedHLS:
+		if ep.Asset != nil && ep.Asset.MasterM3U8Key != "" {
+			rawURL := fmt.Sprintf("/api/v1/public/hls/playlist/%d", ep.Asset.ID)
+			pb.URL = s.signer.SignURL(rawURL)
+			if ep.Asset.SpriteVTTKey != "" {
+				pb.SpriteVTT = s.storage.PublicURL(ep.Asset.SpriteVTTKey)
+			}
+		}
+	case domain.SourceTypeParserIframe:
+		pb.Mode = "iframe"
+		if parser, ok := ep.Source.ParserConfig["primary_parser"].(string); ok && parser != "" {
+			pb.IframeURL = parser + ep.PlayURL
+		} else {
+			pb.IframeURL = ep.PlayURL
+		}
+		pb.URL = ""
+	default:
+		pb.Mode = "hls"
+		if adFilter, ok := ep.Source.ParserConfig["enable_ad_filter"].(bool); ok && adFilter && ep.PlayURL != "" {
+			proxyRaw := "/api/v1/public/proxy/m3u8?url=" + url.QueryEscape(ep.PlayURL)
+			pb.URL = s.signer.SignURL(proxyRaw)
+		}
+	}
+
+	if s.plugins != nil {
+		hookPayload := map[string]any{
+			"video_id":    video.ID,
+			"episode_id":  ep.ID,
+			"source_code": ep.Source.Code,
+			"play_url":    pb.URL,
+			"iframe_url":  pb.IframeURL,
+			"is_vip":      ep.IsVIP,
+		}
+		if modified, err := s.plugins.RunHook(ctx, "play.before_resolve", hookPayload); err == nil && modified != nil {
+			if u, ok := modified["play_url"].(string); ok && u != "" {
+				pb.URL = u
+			}
+			if u, ok := modified["iframe_url"].(string); ok && u != "" {
+				pb.IframeURL = u
+			}
+		}
+	}
+
+	var nextEp domain.VideoEpisode
+	var nextID int64
+	if err := s.db.WithContext(ctx).
+		Where("video_id = ? AND source_id = ? AND episode_no > ?", ep.VideoID, ep.SourceID, ep.EpisodeNo).
+		Order("episode_no ASC").First(&nextEp).Error; err == nil {
+		nextID = nextEp.ID
+	}
+
+	return &PlayManifest{
+		VideoID:       video.ID,
+		VideoTitle:    video.Title,
+		VideoSlug:     video.Slug,
+		EpisodeID:     ep.ID,
+		EpisodeTitle:  ep.Title,
+		SourceCode:    ep.Source.Code,
+		SourceName:    ep.Source.Name,
+		SourceType:    ep.Source.SourceType,
+		Playback:      pb,
+		NextEpisodeID: nextID,
+	}, nil
+}

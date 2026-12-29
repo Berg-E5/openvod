@@ -1,0 +1,327 @@
+package collector
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/Berg-E5/openvod/internal/domain"
+	"github.com/Berg-E5/openvod/internal/infra/security"
+	"github.com/Berg-E5/openvod/internal/infra/storage"
+	"gorm.io/gorm"
+)
+
+// MacCMSResponse models standard MacCMS v10 JSON API (?ac=detail).
+type MacCMSResponse struct {
+	Code      int          `json:"code"`
+	Msg       string       `json:"msg"`
+	Page      any          `json:"page"`
+	PageCount int          `json:"pagecount"`
+	Total     int          `json:"total"`
+	List      []MacCMSItem `json:"list"`
+}
+
+type MacCMSItem struct {
+	VodID       int64  `json:"vod_id"`
+	TypeID      int64  `json:"type_id"`
+	TypeName    string `json:"type_name"`
+	VodName     string `json:"vod_name"`
+	VodSub      string `json:"vod_sub"`
+	VodPic      string `json:"vod_pic"`
+	VodBlurb    string `json:"vod_blurb"`
+	VodContent  string `json:"vod_content"`
+	VodYear     string `json:"vod_year"`
+	VodArea     string `json:"vod_area"`
+	VodLang     string `json:"vod_lang"`
+	VodDirector string `json:"vod_director"`
+	VodActor    string `json:"vod_actor"`
+	VodClass    string `json:"vod_class"`
+	VodRemarks  string `json:"vod_remarks"`
+	VodScore    string `json:"vod_score"`
+	VodDoubanID int64  `json:"vod_douban_id"`
+	VodPlayFrom string `json:"vod_play_from"`
+	VodPlayURL  string `json:"vod_play_url"`
+}
+
+type ParsedEpisode struct {
+	EpisodeNo int
+	Title     string
+	URL       string
+	RawHash   string
+}
+
+type ParsedLine struct {
+	SourceCode string
+	Episodes   []ParsedEpisode
+}
+
+type Service struct {
+	db         *gorm.DB
+	httpClient *http.Client
+	storage    storage.Driver
+}
+
+func NewService(db *gorm.DB) *Service {
+	return &Service{
+		db:         db,
+		httpClient: security.NewSSRFSafeHTTPClient(20 * time.Second),
+	}
+}
+
+func (s *Service) SetStorage(store storage.Driver) {
+	s.storage = store
+}
+
+var noiseSuffixRe = regexp.MustCompile(`(?i)(\b(?:hd|bd|1080p|720p|4k|tc|ts|cam)\b|抢先版|中字|国语|粤语)`)
+
+// NormalizeTitle produces a deduplication fingerprint by stripping punctuation and common quality suffixes.
+func NormalizeTitle(title string) string {
+	s := strings.ToLower(strings.TrimSpace(title))
+	s = noiseSuffixRe.ReplaceAllString(s, "")
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// ParseMacCMSPlaylist parses MacCMS "$$$" (sources), "#" (episodes), "$" (title$url) format into structured lines.
+func ParseMacCMSPlaylist(playFrom, playURL string) []ParsedLine {
+	if strings.TrimSpace(playFrom) == "" || strings.TrimSpace(playURL) == "" {
+		return nil
+	}
+	sources := strings.Split(playFrom, "$$$")
+	groups := strings.Split(playURL, "$$$")
+
+	var lines []ParsedLine
+	for i, rawSource := range sources {
+		code := strings.TrimSpace(rawSource)
+		if code == "" || i >= len(groups) {
+			continue
+		}
+		rawEps := strings.Split(groups[i], "#")
+		var eps []ParsedEpisode
+		for idx, item := range rawEps {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			epTitle := fmt.Sprintf("第%02d集", idx+1)
+			epURL := item
+			if parts := strings.SplitN(item, "$", 2); len(parts) == 2 {
+				if t := strings.TrimSpace(parts[0]); t != "" {
+					epTitle = t
+				}
+				epURL = strings.TrimSpace(parts[1])
+			}
+			if epURL == "" {
+				continue
+			}
+			sum := sha256.Sum256([]byte(epTitle + "|" + epURL))
+			eps = append(eps, ParsedEpisode{
+				EpisodeNo: idx + 1,
+				Title:     epTitle,
+				URL:       epURL,
+				RawHash:   hex.EncodeToString(sum[:8]),
+			})
+		}
+		if len(eps) > 0 {
+			lines = append(lines, ParsedLine{
+				SourceCode: code,
+				Episodes:   eps,
+			})
+		}
+	}
+	return lines
+}
+
+// FetchPage calls a MacCMS-compatible JSON API using the SSRF-protected HTTP client.
+func (s *Service) FetchPage(ctx context.Context, apiURL string, page int, hours int) (*MacCMSResponse, error) {
+	u, err := url.Parse(apiURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid collector api_url: %w", err)
+	}
+	q := u.Query()
+	q.Set("ac", "detail")
+	q.Set("pg", strconv.Itoa(page))
+	if hours > 0 {
+		q.Set("h", strconv.Itoa(hours))
+	}
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "OpenVOD-Collector/1.0")
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("collector upstream status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	if err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(string(body))
+	if strings.HasPrefix(trimmed, "<") {
+		return ParseMacCMSXMLDetail(body)
+	}
+	var parsed MacCMSResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("decode maccms json: %w", err)
+	}
+	return &parsed, nil
+}
+
+// UpsertItem merges a collected item into normalized videos/play_sources/video_episodes while respecting locked_fields.
+func (s *Service) UpsertItem(ctx context.Context, localCategoryID int64, item MacCMSItem) (created bool, err error) {
+	normTitle := NormalizeTitle(item.VodName)
+	year, _ := strconv.Atoi(strings.TrimSpace(item.VodYear))
+	rating, _ := strconv.ParseFloat(strings.TrimSpace(item.VodScore), 64)
+	doubanID := ""
+	if item.VodDoubanID > 0 {
+		doubanID = strconv.FormatInt(item.VodDoubanID, 10)
+	}
+
+	var video domain.Video
+	findErr := s.db.WithContext(ctx).
+		Where("normalized_title = ? AND release_year = ? AND category_id = ?", normTitle, year, localCategoryID).
+		First(&video).Error
+
+	posterURL := strings.TrimSpace(item.VodPic)
+	if s.storage != nil && posterURL != "" {
+		if localized, locErr := s.LocalizePoster(ctx, s.storage, posterURL); locErr == nil && localized != "" {
+			posterURL = localized
+		}
+	}
+
+	now := time.Now()
+	if findErr == gorm.ErrRecordNotFound {
+		created = true
+		slug := fmt.Sprintf("v-%d-%s", now.UnixMilli(), normTitle)
+		if len(slug) > 150 {
+			slug = slug[:150]
+		}
+		video = domain.Video{
+			CategoryID:      localCategoryID,
+			Slug:            slug,
+			Title:           strings.TrimSpace(item.VodName),
+			NormalizedTitle: normTitle,
+			SubTitle:        strings.TrimSpace(item.VodSub),
+			PosterURL:       posterURL,
+			Synopsis:        strings.TrimSpace(item.VodContent),
+			ReleaseYear:     int16(year),
+			Region:          strings.TrimSpace(item.VodArea),
+			Language:        strings.TrimSpace(item.VodLang),
+			Directors:       splitCSV(item.VodDirector),
+			Actors:          splitCSV(item.VodActor),
+			Genres:          splitCSV(item.VodClass),
+			Remarks:         strings.TrimSpace(item.VodRemarks),
+			Rating:          rating,
+			DoubanID:        doubanID,
+			Status:          domain.VideoStatusPublished,
+			PublishedAt:     now,
+		}
+		if err = s.db.WithContext(ctx).Create(&video).Error; err != nil {
+			return false, err
+		}
+	} else if findErr != nil {
+		return false, findErr
+	} else {
+		// Update unlocked fields only
+		updates := map[string]any{"updated_at": now}
+		if !video.IsFieldLocked("remarks") && item.VodRemarks != "" {
+			updates["remarks"] = strings.TrimSpace(item.VodRemarks)
+		}
+		if !video.IsFieldLocked("poster_url") && item.VodPic != "" && video.PosterURL == "" {
+			updates["poster_url"] = strings.TrimSpace(item.VodPic)
+		}
+		if !video.IsFieldLocked("synopsis") && item.VodContent != "" && video.Synopsis == "" {
+			updates["synopsis"] = strings.TrimSpace(item.VodContent)
+		}
+		if err = s.db.WithContext(ctx).Model(&video).Updates(updates).Error; err != nil {
+			return false, err
+		}
+	}
+
+	lines := ParseMacCMSPlaylist(item.VodPlayFrom, item.VodPlayURL)
+	for _, line := range lines {
+		var src domain.PlaySource
+		if err := s.db.WithContext(ctx).Where("code = ?", line.SourceCode).First(&src).Error; err == gorm.ErrRecordNotFound {
+			src = domain.PlaySource{
+				Code:         line.SourceCode,
+				Name:         line.SourceCode,
+				SourceType:   domain.SourceTypeExternalM3U8,
+				ParserConfig: domain.JSONMap{"mode": "direct_hls"},
+				IsEnabled:    true,
+			}
+			if err := s.db.WithContext(ctx).Create(&src).Error; err != nil {
+				return created, err
+			}
+		} else if err != nil {
+			return created, err
+		}
+
+		for _, ep := range line.Episodes {
+			var existing domain.VideoEpisode
+			epErr := s.db.WithContext(ctx).
+				Where("video_id = ? AND source_id = ? AND episode_no = ?", video.ID, src.ID, ep.EpisodeNo).
+				First(&existing).Error
+			if epErr == gorm.ErrRecordNotFound {
+				record := domain.VideoEpisode{
+					VideoID:   video.ID,
+					SourceID:  src.ID,
+					EpisodeNo: ep.EpisodeNo,
+					Title:     ep.Title,
+					PlayURL:   ep.URL,
+					SortOrder: ep.EpisodeNo,
+					RawHash:   ep.RawHash,
+				}
+				if err := s.db.WithContext(ctx).Create(&record).Error; err != nil {
+					return created, err
+				}
+			} else if epErr == nil && existing.RawHash != ep.RawHash {
+				_ = s.db.WithContext(ctx).Model(&existing).Updates(map[string]any{
+					"title":    ep.Title,
+					"play_url": ep.URL,
+					"raw_hash": ep.RawHash,
+				}).Error
+			}
+		}
+	}
+
+	return created, nil
+}
+
+func splitCSV(raw string) domain.StringSlice {
+	if strings.TrimSpace(raw) == "" {
+		return domain.StringSlice{}
+	}
+	replacer := strings.NewReplacer("，", ",", "/", ",", " ", ",")
+	parts := strings.Split(replacer.Replace(raw), ",")
+	out := make(domain.StringSlice, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
