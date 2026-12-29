@@ -1,0 +1,18 @@
+# OpenVOD Production Reverse Proxy (Automatic HTTPS via Let's Encrypt)
+# Replace :80 with your real domain (e.g. cinema.example.com) to enable auto-HTTPS.
+
+:80 {
+	encode zstd gzip
+
+	# Long-lived cache for static theme assets & localized posters
+	@static path /theme-assets/* /media/posters/*
+	header @static Cache-Control "public, max-age=86400"
+
+	# Never buffer SSE live transcode progress stream
+	@sse path /api/v1/admin/transcode/events
+	reverse_proxy @sse openvod:8080 {
+		flush_interval -1
+	}
+
+	reverse_proxy openvod:8080
+}

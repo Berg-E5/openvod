@@ -1,0 +1,102 @@
+services:
+  openvod:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: openvod-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      OPENVOD_ENV: "production"
+      OPENVOD_LISTEN_ADDR: ":8080"
+      OPENVOD_BASE_URL: "${OPENVOD_BASE_URL:-http://localhost:8080}"
+      OPENVOD_ADMIN_PATH: "${OPENVOD_ADMIN_PATH:-/panel-openvod}"
+      OPENVOD_DB_DRIVER: "postgres"
+      OPENVOD_DB_DSN: "host=postgres user=openvod password=${OPENVOD_DB_PASSWORD:-openvod} dbname=openvod port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+      OPENVOD_REDIS_ADDR: "redis:6379"
+      OPENVOD_JWT_SECRET: "${OPENVOD_JWT_SECRET:-change-me-in-production}"
+      OPENVOD_PLAY_SIGN_SECRET: "${OPENVOD_PLAY_SIGN_SECRET:-change-me-play-secret}"
+    volumes:
+      - openvod_data:/app/data
+      - ../themes:/app/themes
+      - ../plugins:/app/plugins
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  transcoder:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: openvod-transcoder
+    restart: unless-stopped
+    entrypoint: ["openvod-transcoder", "-config", "/app/config.yaml"]
+    environment:
+      OPENVOD_DB_DRIVER: "postgres"
+      OPENVOD_DB_DSN: "host=postgres user=openvod password=${OPENVOD_DB_PASSWORD:-openvod} dbname=openvod port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+      OPENVOD_PLAY_SIGN_SECRET: "${OPENVOD_PLAY_SIGN_SECRET:-change-me-play-secret}"
+    volumes:
+      - openvod_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: openvod-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openvod
+      POSTGRES_PASSWORD: "${OPENVOD_DB_PASSWORD:-openvod}"
+      POSTGRES_DB: openvod
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ../migrations/postgres/000001_init_schema.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ../migrations/postgres/000002_v1_ga_commercial_security.sql:/docker-entrypoint-initdb.d/002_v1_ga.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openvod -d openvod"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: openvod-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: openvod-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - openvod
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.12
+    container_name: openvod-meilisearch
+    profiles: ["search"]
+    restart: unless-stopped
+    environment:
+      MEILI_MASTER_KEY: "${OPENVOD_MEILI_API_KEY:-openvod_meili_master_key}"
+    volumes:
+      - meili_data:/meili_data
+
+volumes:
+  openvod_data:
+  pg_data:
+  redis_data:
+  caddy_data:
+  meili_data:
