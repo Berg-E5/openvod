@@ -9,14 +9,14 @@
 {% endblock %}
 
 {% block content %}
-  <article class="detail-hero">
+  <article class="detail-hero backdrop-hero" {% if detail.Video.BackdropURL or detail.Video.PosterURL %}style="--hero-bg:url('{{ detail.Video.BackdropURL|default:detail.Video.PosterURL }}')"{% endif %}>
     <img class="detail-poster" src="{{ detail.Video.PosterURL }}" alt="{{ detail.Video.Title }}" />
     <div class="detail-info">
       <div class="detail-title-row">
         <h1>{{ detail.Video.Title }}</h1>
         {% if detail.Video.Rating > 0 %}<span class="rating-pill">{{ detail.Video.Rating }}</span>{% endif %}
       </div>
-      <p class="meta">{{ detail.Video.ReleaseYear }} · {{ detail.Video.Region }} · {{ detail.Video.Language }} · {{ detail.Video.Remarks }}</p>
+      <p class="meta">{{ detail.Video.ReleaseYear }} · {{ detail.Video.Region }} · {{ detail.Video.Language }} · {{ detail.Video.Remarks }} · 热度 {{ detail.Video.HitsTotal }}</p>
       {% if detail.Video.Genres %}
       <div class="genre-tags">
         {% for g in detail.Video.Genres %}<span class="genre-chip">{{ g }}</span>{% endfor %}
@@ -43,7 +43,12 @@
         {% if detail.Video.TVODPriceCents > 0 %}
           <button id="buy-tvod-btn" type="button" class="ghost-btn tvod-btn">单部点播解锁</button>
         {% endif %}
+        {% if detail.Video.PointsPlay > 0 %}
+          <button id="unlock-points-btn" type="button" class="ghost-btn tvod-btn">花 {{ detail.Video.PointsPlay }} 积分解锁</button>
+        {% endif %}
         <button id="fav-toggle-btn" type="button" class="ghost-btn">收藏追剧</button>
+        <button id="vote-up-btn" type="button" class="ghost-btn">顶 (<span id="up-cnt">{{ detail.Video.UpCount }}</span>)</button>
+        <button id="vote-down-btn" type="button" class="ghost-btn">踩 (<span id="down-cnt">{{ detail.Video.DownCount }}</span>)</button>
       </div>
     </div>
   </article>
@@ -53,19 +58,32 @@
   {% endif %}
 
   <section class="section">
-    <h2>播放线路与选集</h2>
+    <div class="section-head" style="margin-bottom:14px">
+      <h2>播放线路与选集</h2>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button id="ep-sort-toggle" type="button" class="ghost-btn sm-btn">倒序排列 ↓</button>
+      </div>
+    </div>
+    {% if detail.PlayLines %}
+    <div class="line-tabs" role="tablist">
+      {% for line in detail.PlayLines %}
+        <button type="button" class="line-tab {% if forloop.First %}active{% endif %}" data-line-idx="{{ forloop.Counter0 }}">
+          {{ line.Source.Name }} <small>({{ line.Episodes|length }}集)</small>
+        </button>
+      {% endfor %}
+    </div>
     {% for line in detail.PlayLines %}
-    <div class="play-line">
-      <h3>{{ line.Source.Name }} <small>({{ line.Source.SourceType }})</small></h3>
+    <div class="play-line line-pane {% if not forloop.First %}hidden{% endif %}" data-line-pane="{{ forloop.Counter0 }}">
       <div class="episode-grid">
         {% for ep in line.Episodes %}
           <a class="ep-btn" href="/play/{{ ep.ID }}">{% if ep.IsVIP %}<span class="vip-tag">VIP</span>{% endif %}{{ ep.Title }}</a>
         {% endfor %}
       </div>
     </div>
-    {% empty %}
-      <p class="empty">当前暂无可用播放线路。</p>
     {% endfor %}
+    {% else %}
+      <p class="empty">当前暂无可用播放线路。</p>
+    {% endif %}
   </section>
 
   {% if detail.Downloads %}
@@ -238,6 +256,61 @@
         else { alert('已创建点播订单 ' + j.data.order_no + '，请在个人中心完成支付确认。'); window.location.href = '/user'; }
       } else {
         alert(j.message || '下单失败');
+      }
+    });
+  }
+
+  // V1.3: Line Tab Switcher, Episode Asc/Desc Reverse, Up/Down Votes & Point Unlock
+  document.querySelectorAll('.line-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const idx = tab.dataset.lineIdx;
+      document.querySelectorAll('.line-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.line-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.linePane !== idx));
+    });
+  });
+
+  const sortBtn = document.getElementById('ep-sort-toggle');
+  if (sortBtn) {
+    let desc = false;
+    sortBtn.addEventListener('click', () => {
+      desc = !desc;
+      sortBtn.textContent = desc ? '正序排列 ↑' : '倒序排列 ↓';
+      document.querySelectorAll('.episode-grid').forEach((grid) => {
+        const items = Array.from(grid.children).reverse();
+        grid.innerHTML = '';
+        items.forEach((el) => grid.appendChild(el));
+      });
+    });
+  }
+
+  async function sendVote(dir) {
+    const r = await fetch('/api/v1/public/videos/' + videoId + '/vote', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dir })
+    });
+    if (r.ok) {
+      const j = await r.json();
+      document.getElementById('up-cnt').textContent = j.data.up_count;
+      document.getElementById('down-cnt').textContent = j.data.down_count;
+    }
+  }
+  document.getElementById('vote-up-btn')?.addEventListener('click', () => sendVote('up'));
+  document.getElementById('vote-down-btn')?.addEventListener('click', () => sendVote('down'));
+
+  const ptsBtn = document.getElementById('unlock-points-btn');
+  if (ptsBtn) {
+    ptsBtn.addEventListener('click', async () => {
+      const tok = window.OpenVODAuth.getToken();
+      if (!tok) { window.OpenVODAuth.openModal('login'); return; }
+      const r = await fetch('/api/v1/me/unlock-points/' + videoId, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + tok }
+      });
+      const j = await r.json();
+      if (r.ok && j.code === 0) {
+        alert(`积分解锁成功！剩余积分：${j.data.balance}，现在可以畅看全片！`);
+        window.location.reload();
+      } else {
+        alert(j.message || '积分解锁失败');
       }
     });
   }

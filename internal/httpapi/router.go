@@ -178,7 +178,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"app":     deps.Config.App.Name,
-				"version": "1.2.0",
+				"version": "1.3.0",
 				"env":     deps.Config.App.Env,
 				"ssr":     deps.Config.App.EnableSSR,
 				"db":      deps.Config.Database.Driver,
@@ -287,7 +287,62 @@ func NewRouter(deps Dependencies) http.Handler {
 					writeError(w, http.StatusNotFound, 40401, "user not found")
 					return
 				}
-				writeJSON(w, http.StatusOK, user)
+				grp := deps.Commerce.ResolveUserGroup(r.Context(), user)
+				writeJSON(w, http.StatusOK, map[string]any{
+					"id":            user.ID,
+					"username":      user.Username,
+					"email":         user.Email,
+					"nickname":      user.Nickname,
+					"role":          user.Role,
+					"group_id":      user.GroupID,
+					"group":         grp,
+					"vip_level":     user.VIPLevel,
+					"vip_expire_at": user.VIPExpireAt,
+					"points":        user.Points,
+					"invite_code":   user.InviteCode,
+				})
+			})
+
+			me.Get("/point-logs", func(w http.ResponseWriter, r *http.Request) {
+				claims := identity.ClaimsFromContext(r.Context())
+				items, err := deps.Commerce.ListPointLogs(r.Context(), claims.UserID, 50)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+
+			me.Post("/upgrade-group", func(w http.ResponseWriter, r *http.Request) {
+				claims := identity.ClaimsFromContext(r.Context())
+				var body struct {
+					GroupID int64 `json:"group_id"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.GroupID <= 0 {
+					writeError(w, http.StatusBadRequest, 40001, "group_id is required")
+					return
+				}
+				res, err := deps.Commerce.UpgradeGroupWithPoints(r.Context(), claims.UserID, body.GroupID)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, res)
+			})
+
+			me.Post("/unlock-points/{videoID}", func(w http.ResponseWriter, r *http.Request) {
+				claims := identity.ClaimsFromContext(r.Context())
+				vid, ok := parseIDParam(r, "videoID")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid video id")
+					return
+				}
+				bal, err := deps.Commerce.UnlockVideoWithPoints(r.Context(), claims.UserID, vid)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"unlocked": true, "video_id": vid, "balance": bal})
 			})
 
 			me.Post("/redeem", func(w http.ResponseWriter, r *http.Request) {
@@ -449,6 +504,7 @@ func NewRouter(deps Dependencies) http.Handler {
 					Genre:        q.Get("genre"),
 					Region:       q.Get("region"),
 					Year:         year,
+					Letter:       q.Get("letter"),
 					Keyword:      q.Get("q"),
 					Sort:         q.Get("sort"),
 					Page:         page,
@@ -808,7 +864,14 @@ func NewRouter(deps Dependencies) http.Handler {
 			})
 
 			pub.Get("/actors", func(w http.ResponseWriter, r *http.Request) {
-				items, err := deps.Catalog.ListActors(r.Context(), r.URL.Query().Get("q"), 60)
+				q := r.URL.Query()
+				items, err := deps.Catalog.QueryActorCards(r.Context(), catalog.ActorQuery{
+					Keyword:    q.Get("q"),
+					Region:     q.Get("region"),
+					Profession: q.Get("profession"),
+					Letter:     q.Get("letter"),
+					Limit:      80,
+				})
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
 					return
@@ -817,12 +880,59 @@ func NewRouter(deps Dependencies) http.Handler {
 			})
 			pub.Get("/actors/{name}", func(w http.ResponseWriter, r *http.Request) {
 				name, _ := url.PathUnescape(chi.URLParam(r, "name"))
-				detail, err := deps.Catalog.GetActorDetail(r.Context(), name)
+				detail, err := deps.Catalog.GetRichActorDetail(r.Context(), name)
 				if err != nil {
 					writeError(w, http.StatusNotFound, 40401, err.Error())
 					return
 				}
 				writeJSON(w, http.StatusOK, detail)
+			})
+			pub.With(ugcRateLimit).Post("/actors/{name}/favorite", func(w http.ResponseWriter, r *http.Request) {
+				name, _ := url.PathUnescape(chi.URLParam(r, "name"))
+				cnt, err := deps.Catalog.FavoriteActor(r.Context(), name)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"favorites_count": cnt})
+			})
+
+			// V1.3: Multi-Period Rankings, Up/Down Votes, Search Autocomplete & Member Tiers
+			pub.Get("/rankings", func(w http.ResponseWriter, r *http.Request) {
+				period := r.URL.Query().Get("period")
+				view, err := deps.Catalog.GetRankings(r.Context(), period, 20)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, view)
+			})
+			pub.With(ugcRateLimit).Post("/videos/{id}/vote", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid video id")
+					return
+				}
+				var body struct {
+					Dir string `json:"dir"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				res, err := deps.Catalog.VoteVideo(r.Context(), id, body.Dir)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, res)
+			})
+			pub.Get("/search/suggest", func(w http.ResponseWriter, r *http.Request) {
+				q := strings.TrimSpace(r.URL.Query().Get("q"))
+				items, _ := deps.Catalog.SearchSuggest(r.Context(), q, 8)
+				hot, _ := deps.Catalog.ListHotSearches(r.Context(), 8)
+				writeJSON(w, http.StatusOK, map[string]any{"items": items, "hot": hot})
+			})
+			pub.Get("/member-groups", func(w http.ResponseWriter, r *http.Request) {
+				items, _ := deps.Commerce.ListMemberGroups(r.Context())
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
 			})
 
 			pub.With(ugcRateLimit).Post("/reports", func(w http.ResponseWriter, r *http.Request) {
@@ -1175,6 +1285,31 @@ func NewRouter(deps Dependencies) http.Handler {
 				audit(r, "video.batch."+req.Action, fmt.Sprintf("count=%d", len(req.IDs)), fmt.Sprintf("affected=%d", affected))
 				writeJSON(w, http.StatusOK, map[string]any{"affected": affected})
 			})
+			adm.Get("/videos/duplicates", func(w http.ResponseWriter, r *http.Request) {
+				groups, err := deps.Catalog.FindDuplicateVideos(r.Context(), 50)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": groups})
+			})
+			adm.Post("/videos/merge", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					KeepID  int64   `json:"keep_id"`
+					DropIDs []int64 `json:"drop_ids"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				rep, err := deps.Catalog.MergeDuplicateVideos(r.Context(), req.KeepID, req.DropIDs)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "video.merge_duplicates", strconv.FormatInt(req.KeepID, 10), fmt.Sprintf("merged=%d moved_eps=%d", rep.MergedVideos, rep.MovedEpisodes))
+				writeJSON(w, http.StatusOK, rep)
+			})
 			adm.Get("/videos/{id}/downloads", func(w http.ResponseWriter, r *http.Request) {
 				id, ok := parseIDParam(r, "id")
 				if !ok {
@@ -1441,6 +1576,76 @@ func NewRouter(deps Dependencies) http.Handler {
 				}
 				audit(r, "collect.rules.update", "global_rules", fmt.Sprintf("filters=%d replaces=%d", len(rules.FilterKeywords), len(rules.ReplaceRules)))
 				writeJSON(w, http.StatusOK, rules)
+			})
+			adm.Get("/collect/sources/{id}/browse", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid source id")
+					return
+				}
+				var src domain.CollectSource
+				if err := deps.DB.First(&src, id).Error; err != nil {
+					writeError(w, http.StatusNotFound, 40401, "collect source not found")
+					return
+				}
+				pg, _ := strconv.Atoi(r.URL.Query().Get("pg"))
+				res, err := deps.Collector.BrowseRemote(r.Context(), src.APIURL, r.URL.Query().Get("wd"), r.URL.Query().Get("t"), pg)
+				if err != nil {
+					writeError(w, http.StatusBadGateway, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, res)
+			})
+			adm.Post("/collect/sources/{id}/cherry-pick", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid source id")
+					return
+				}
+				var src domain.CollectSource
+				if err := deps.DB.First(&src, id).Error; err != nil {
+					writeError(w, http.StatusNotFound, 40401, "collect source not found")
+					return
+				}
+				var req struct {
+					IDs             []int64 `json:"ids"`
+					LocalCategoryID int64   `json:"local_category_id"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				rep, err := deps.Collector.CherryPickIDs(r.Context(), src.APIURL, req.IDs, req.LocalCategoryID)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "collect.cherry_pick", src.Name, fmt.Sprintf("created=%d updated=%d", rep.Created, rep.Updated))
+				writeJSON(w, http.StatusOK, rep)
+			})
+			adm.Post("/collect/sources/{id}/auto-map", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid source id")
+					return
+				}
+				var src domain.CollectSource
+				if err := deps.DB.First(&src, id).Error; err != nil {
+					writeError(w, http.StatusNotFound, 40401, "collect source not found")
+					return
+				}
+				remote, err := deps.Collector.FetchRemoteCategories(r.Context(), src.APIURL)
+				if err != nil {
+					writeError(w, http.StatusBadGateway, 50001, err.Error())
+					return
+				}
+				local, _ := deps.Catalog.ListAllCategories(r.Context())
+				mapped := collector.AutoMapCategories(remote, local)
+				if err := deps.CollectorRunner.SaveMappings(r.Context(), id, mapped); err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"mapped_count": len(mapped), "mappings": mapped})
 			})
 			adm.Post("/collect/logs/{logID}/cancel", func(w http.ResponseWriter, r *http.Request) {
 				logID, ok := parseIDParam(r, "logID")
@@ -2221,6 +2426,143 @@ func NewRouter(deps Dependencies) http.Handler {
 				audit(r, "site.popup.update", cfg.Version, cfg.Title)
 				writeJSON(w, http.StatusOK, cfg)
 			})
+
+			// V1.3: Member Groups, Point Ledger, Actor Profiles + TMDB Person Scrape, SEO Templates & Ops Maintenance
+			adm.Get("/member-groups", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Commerce.ListMemberGroups(r.Context())
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			adm.Put("/member-groups/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid group id")
+					return
+				}
+				var patch domain.MemberGroup
+				if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				updated, err := deps.Commerce.UpdateMemberGroup(r.Context(), id, &patch)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "member_group.update", updated.Code, updated.Name)
+				writeJSON(w, http.StatusOK, updated)
+			})
+			adm.Get("/point-logs", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Commerce.ListPointLogs(r.Context(), 0, 100)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+
+			adm.Get("/actors", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Catalog.AdminListActors(r.Context(), r.URL.Query().Get("q"), 80)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			adm.Post("/actors", func(w http.ResponseWriter, r *http.Request) {
+				var a domain.Actor
+				if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				saved, err := deps.Catalog.UpsertActor(r.Context(), &a)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusCreated, saved)
+			})
+			adm.Delete("/actors/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid actor id")
+					return
+				}
+				_ = deps.Catalog.DeleteActor(r.Context(), id)
+				writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+			})
+			adm.Post("/actors/scrape-tmdb", func(w http.ResponseWriter, r *http.Request) {
+				if deps.Scraper == nil {
+					writeError(w, http.StatusBadRequest, 40001, "scraper disabled")
+					return
+				}
+				var req struct {
+					Name   string `json:"name"`
+					APIKey string `json:"api_key"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				saved, err := deps.Scraper.ScrapeActor(r.Context(), req.Name, req.APIKey)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "actor.scrape_tmdb", saved.Name, strconv.FormatInt(saved.TMDBPersonID, 10))
+				writeJSON(w, http.StatusOK, saved)
+			})
+
+			adm.Get("/seo/templates", func(w http.ResponseWriter, r *http.Request) {
+				if deps.SEO == nil {
+					writeJSON(w, http.StatusOK, seo.DefaultSEOTemplates())
+					return
+				}
+				writeJSON(w, http.StatusOK, deps.SEO.LoadTemplates(r.Context()))
+			})
+			adm.Put("/seo/templates", func(w http.ResponseWriter, r *http.Request) {
+				if deps.SEO == nil {
+					writeError(w, http.StatusBadRequest, 40001, "seo disabled")
+					return
+				}
+				var tpl seo.SEOTemplates
+				if err := json.NewDecoder(r.Body).Decode(&tpl); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				if err := deps.SEO.SaveTemplates(r.Context(), tpl); err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "seo.templates.update", "seo", "updated variable SEO templates")
+				writeJSON(w, http.StatusOK, tpl)
+			})
+
+			adm.Post("/ops/flush-hits", func(w http.ResponseWriter, r *http.Request) {
+				flushed := 0
+				if deps.Hits != nil {
+					flushed = deps.Hits.Flush(r.Context())
+				}
+				audit(r, "ops.flush_hits", "hits_buffer", fmt.Sprintf("flushed=%d", flushed))
+				writeJSON(w, http.StatusOK, map[string]any{"flushed_videos": flushed})
+			})
+			adm.Post("/ops/reindex-search", func(w http.ResponseWriter, r *http.Request) {
+				var vids []domain.Video
+				_ = deps.DB.Where("status = ?", domain.VideoStatusPublished).Find(&vids).Error
+				indexed := 0
+				if deps.Search != nil {
+					for _, v := range vids {
+						if err := deps.Search.IndexVideo(r.Context(), v); err == nil {
+							indexed++
+						}
+					}
+				}
+				audit(r, "ops.reindex_search", "search", fmt.Sprintf("indexed=%d", indexed))
+				writeJSON(w, http.StatusOK, map[string]any{"indexed": indexed})
+			})
 		})
 	})
 
@@ -2320,8 +2662,25 @@ func NewRouter(deps Dependencies) http.Handler {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			var pageMeta seo.PageMeta
+			if deps.SEO != nil {
+				tpl := deps.SEO.LoadTemplates(r.Context())
+				pageMeta = seo.BuildPageMeta(tpl.HomeTitle, tpl.HomeKeywords, tpl.HomeDescription, "", map[string]string{
+					"site_name": deps.Config.App.Name,
+				})
+			}
 			deps.Theme.Render(w, "pages/home.html", ssrGlobals(r, map[string]any{
-				"home": home,
+				"home":     home,
+				"seo_meta": pageMeta,
+			}))
+		})
+
+		r.Get("/rank", func(w http.ResponseWriter, r *http.Request) {
+			period := r.URL.Query().Get("period")
+			rankings, _ := deps.Catalog.GetRankings(r.Context(), period, 20)
+			deps.Theme.Render(w, "pages/rank.html", ssrGlobals(r, map[string]any{
+				"rankings": rankings,
+				"period":   rankings.Period,
 			}))
 		})
 
@@ -2344,31 +2703,67 @@ func NewRouter(deps Dependencies) http.Handler {
 				http.NotFound(w, r)
 				return
 			}
+			var pageMeta seo.PageMeta
+			if deps.SEO != nil {
+				tpl := deps.SEO.LoadTemplates(r.Context())
+				pageMeta = seo.BuildPageMeta(tpl.NewsTitle, detail.Article.Category+","+detail.Article.Title, detail.Article.Summary, detail.Article.CoverURL, map[string]string{
+					"site_name": deps.Config.App.Name,
+					"title":     detail.Article.Title,
+				})
+			}
 			deps.Theme.Render(w, "pages/article.html", ssrGlobals(r, map[string]any{
 				"article":       detail.Article,
 				"related_video": detail.RelatedVideo,
 				"json_ld":       seo.ArticleJSONLD(requestBaseURL(r), &detail.Article),
+				"seo_meta":      pageMeta,
 			}))
 		})
 
 		r.Get("/actors", func(w http.ResponseWriter, r *http.Request) {
-			kw := strings.TrimSpace(r.URL.Query().Get("q"))
-			actors, _ := deps.Catalog.ListActors(r.Context(), kw, 80)
+			q := r.URL.Query()
+			actors, _ := deps.Catalog.QueryActorCards(r.Context(), catalog.ActorQuery{
+				Keyword:    q.Get("q"),
+				Region:     q.Get("region"),
+				Profession: q.Get("profession"),
+				Letter:     q.Get("letter"),
+				Limit:      80,
+			})
 			deps.Theme.Render(w, "pages/actors.html", ssrGlobals(r, map[string]any{
-				"actors":  actors,
-				"actor_q": kw,
+				"actors":           actors,
+				"actor_q":          strings.TrimSpace(q.Get("q")),
+				"actor_region":     strings.TrimSpace(q.Get("region")),
+				"actor_profession": strings.TrimSpace(q.Get("profession")),
+				"actor_letter":     strings.ToUpper(strings.TrimSpace(q.Get("letter"))),
+				"letters":          []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"},
 			}))
 		})
 
 		r.Get("/actor/{name}", func(w http.ResponseWriter, r *http.Request) {
 			name, _ := url.PathUnescape(chi.URLParam(r, "name"))
-			detail, err := deps.Catalog.GetActorDetail(r.Context(), name)
+			detail, err := deps.Catalog.GetRichActorDetail(r.Context(), name)
 			if err != nil {
 				http.NotFound(w, r)
 				return
 			}
+			var pageMeta seo.PageMeta
+			if deps.SEO != nil {
+				tpl := deps.SEO.LoadTemplates(r.Context())
+				img := ""
+				desc := detail.Name + "作品全集"
+				if detail.Profile != nil {
+					img = detail.Profile.AvatarURL
+					if detail.Profile.Biography != "" {
+						desc = detail.Profile.Biography
+					}
+				}
+				pageMeta = seo.BuildPageMeta(tpl.ActorTitle, detail.Name+",演员,导演", desc, img, map[string]string{
+					"site_name": deps.Config.App.Name,
+					"title":     detail.Name,
+				})
+			}
 			deps.Theme.Render(w, "pages/actor_detail.html", ssrGlobals(r, map[string]any{
-				"actor": detail,
+				"actor":    detail,
+				"seo_meta": pageMeta,
 			}))
 		})
 
@@ -2393,6 +2788,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				Genre:        q.Get("genre"),
 				Region:       q.Get("region"),
 				Year:         year,
+				Letter:       q.Get("letter"),
 				Sort:         q.Get("sort"),
 				Page:         page,
 				PageSize:     24,
@@ -2416,6 +2812,18 @@ func NewRouter(deps Dependencies) http.Handler {
 			if int64(page) < list.Pagination.TotalPages {
 				nextPage = page + 1
 			}
+			var pageMeta seo.PageMeta
+			if deps.SEO != nil {
+				tpl := deps.SEO.LoadTemplates(r.Context())
+				catName := slug
+				if currentCat != nil {
+					catName = currentCat.Name
+				}
+				pageMeta = seo.BuildPageMeta(tpl.CategoryTitle, tpl.CategoryKeywords, tpl.CategoryDescription, "", map[string]string{
+					"site_name": deps.Config.App.Name,
+					"category":  catName,
+				})
+			}
 
 			deps.Theme.Render(w, "pages/category.html", ssrGlobals(r, map[string]any{
 				"category_slug":    slug,
@@ -2426,10 +2834,13 @@ func NewRouter(deps Dependencies) http.Handler {
 				"query_genre":      q.Get("genre"),
 				"query_region":     q.Get("region"),
 				"query_year":       q.Get("year"),
+				"query_letter":     strings.ToUpper(strings.TrimSpace(q.Get("letter"))),
 				"query_sort":       q.Get("sort"),
+				"letters":          []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "#"},
 				"prev_page":        prevPage,
 				"next_page":        nextPage,
 				"result":           list,
+				"seo_meta":         pageMeta,
 			}))
 		})
 
@@ -2512,9 +2923,29 @@ func NewRouter(deps Dependencies) http.Handler {
 			if deps.Hits != nil {
 				deps.Hits.Record(detail.Video.ID)
 			}
+			var pageMeta seo.PageMeta
+			if deps.SEO != nil {
+				tpl := deps.SEO.LoadTemplates(r.Context())
+				catName := ""
+				if detail.Video.Category != nil {
+					catName = detail.Video.Category.Name
+				}
+				pageMeta = seo.BuildPageMeta(tpl.DetailTitle, tpl.DetailKeywords, tpl.DetailDescription, detail.Video.PosterURL, map[string]string{
+					"site_name": deps.Config.App.Name,
+					"title":     detail.Video.Title,
+					"remarks":   detail.Video.Remarks,
+					"year":      strconv.Itoa(int(detail.Video.ReleaseYear)),
+					"region":    detail.Video.Region,
+					"category":  catName,
+					"actors":    strings.Join(detail.Video.Actors, ","),
+					"directors": strings.Join(detail.Video.Directors, ","),
+					"synopsis":  detail.Video.Synopsis,
+				})
+			}
 			deps.Theme.Render(w, "pages/detail.html", ssrGlobals(r, map[string]any{
-				"detail":  detail,
-				"json_ld": seo.VideoJSONLD(requestBaseURL(r), detail),
+				"detail":   detail,
+				"json_ld":  seo.VideoJSONLD(requestBaseURL(r), detail),
+				"seo_meta": pageMeta,
 			}))
 		})
 
@@ -2532,11 +2963,24 @@ func NewRouter(deps Dependencies) http.Handler {
 				return
 			}
 			var detail *catalog.VideoDetailView
+			var pageMeta seo.PageMeta
 			if manifest != nil {
 				if deps.Hits != nil {
 					deps.Hits.Record(manifest.VideoID)
 				}
 				detail, _ = deps.Catalog.GetVideoDetail(r.Context(), manifest.VideoSlug)
+				if deps.SEO != nil {
+					tpl := deps.SEO.LoadTemplates(r.Context())
+					img := ""
+					if detail != nil {
+						img = detail.Video.PosterURL
+					}
+					pageMeta = seo.BuildPageMeta(tpl.PlayTitle, tpl.PlayKeywords, tpl.PlayDescription, img, map[string]string{
+						"site_name": deps.Config.App.Name,
+						"title":     manifest.VideoTitle,
+						"episode":   manifest.EpisodeTitle,
+					})
+				}
 			}
 			deps.Theme.Render(w, "pages/play.html", ssrGlobals(r, map[string]any{
 				"manifest":     manifest,
@@ -2544,6 +2988,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				"tvod_blocked": tvodBlocked,
 				"episode_id":   epID,
 				"detail":       detail,
+				"seo_meta":     pageMeta,
 			}))
 		})
 	}

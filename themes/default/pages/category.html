@@ -12,9 +12,11 @@
         <small class="count-badge">共 {{ result.Pagination.Total }} 部</small>
       </h2>
       <div class="sort-tabs">
-        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort=latest" class="{% if query_sort != 'hot' and query_sort != 'rating' %}active{% endif %}">最新</a>
-        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort=hot" class="{% if query_sort == 'hot' %}active{% endif %}">最热</a>
-        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort=rating" class="{% if query_sort == 'rating' %}active{% endif %}">高分</a>
+        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ query_letter }}&sort=latest" class="{% if query_sort != 'day' and query_sort != 'week' and query_sort != 'hot' and query_sort != 'rating' %}active{% endif %}">最新</a>
+        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ query_letter }}&sort=day" class="{% if query_sort == 'day' %}active{% endif %}">日榜</a>
+        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ query_letter }}&sort=week" class="{% if query_sort == 'week' %}active{% endif %}">周榜</a>
+        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ query_letter }}&sort=hot" class="{% if query_sort == 'hot' %}active{% endif %}">总热</a>
+        <a href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ query_letter }}&sort=rating" class="{% if query_sort == 'rating' %}active{% endif %}">高分</a>
       </div>
     </div>
 
@@ -55,6 +57,17 @@
         </div>
       </div>
       {% endif %}
+      {% if letters %}
+      <div class="filter-row">
+        <span class="filter-label">字母</span>
+        <div class="filter-chips">
+          <a class="chip {% if not query_letter %}active{% endif %}" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort={{ query_sort }}">全部</a>
+          {% for lt in letters %}
+            <a class="chip {% if query_letter == lt %}active{% endif %}" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ lt }}&sort={{ query_sort }}">{{ lt }}</a>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </div>
     {% endif %}
 
@@ -82,6 +95,17 @@
       <span class="page-info">第 {{ result.Pagination.Page }} / {{ result.Pagination.TotalPages }} 页</span>
       {% if next_page > 0 %}
         <a class="page-btn" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort={{ query_sort }}&page={{ next_page }}">下一页 →</a>
+      {% endif %}
+      {% if letters %}
+      <div class="filter-row">
+        <span class="filter-label">字母</span>
+        <div class="filter-chips">
+          <a class="chip {% if not query_letter %}active{% endif %}" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&sort={{ query_sort }}">全部</a>
+          {% for lt in letters %}
+            <a class="chip {% if query_letter == lt %}active{% endif %}" href="?genre={{ query_genre }}&region={{ query_region }}&year={{ query_year }}&letter={{ lt }}&sort={{ query_sort }}">{{ lt }}</a>
+          {% endfor %}
+        </div>
+      </div>
       {% endif %}
     </div>
     {% endif %}

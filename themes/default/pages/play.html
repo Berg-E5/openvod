@@ -51,10 +51,19 @@
 
   {% if detail %}
   <section class="section" style="margin-top: 24px">
-    <h2>切换线路 / 选集</h2>
+    <div class="section-head" style="margin-bottom:12px">
+      <h2>切换线路 / 选集</h2>
+      <button id="play-ep-sort" type="button" class="ghost-btn sm-btn">倒序选集 ↓</button>
+    </div>
+    <div class="line-tabs">
+      {% for line in detail.PlayLines %}
+        <button type="button" class="line-tab {% if manifest and line.Source.Code == manifest.SourceCode %}active{% elif not manifest and forloop.First %}active{% endif %}" data-line-idx="{{ forloop.Counter0 }}">
+          {{ line.Source.Name }} <small>({{ line.Episodes|length }})</small>
+        </button>
+      {% endfor %}
+    </div>
     {% for line in detail.PlayLines %}
-    <div class="play-line">
-      <h3>{{ line.Source.Name }}</h3>
+    <div class="play-line line-pane {% if manifest and line.Source.Code != manifest.SourceCode %}hidden{% elif not manifest and not forloop.First %}hidden{% endif %}" data-line-pane="{{ forloop.Counter0 }}">
       <div class="episode-grid">
         {% for ep in line.Episodes %}
           <a class="ep-btn {% if manifest and ep.ID == manifest.EpisodeID %}active{% endif %}" href="/play/{{ ep.ID }}">{% if ep.IsVIP %}<span class="vip-tag">VIP</span>{% endif %}{{ ep.Title }}</a>
@@ -125,6 +134,9 @@
     gate.classList.add('hidden');
     const manifest = json.data;
     const pb = manifest.playback;
+    if (pb.ad_free) {
+      document.querySelectorAll('.ad-slot').forEach((el) => el.classList.add('hidden'));
+    }
 
     if (pb.mode === 'iframe') {
       const box = document.getElementById('openvod-player');
@@ -318,6 +330,27 @@
         repModal.classList.add('hidden');
         document.getElementById('rep-detail').value = '';
       }
+    });
+  }
+
+  document.querySelectorAll('.line-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const idx = tab.dataset.lineIdx;
+      document.querySelectorAll('.line-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.line-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.linePane !== idx));
+    });
+  });
+  const pSort = document.getElementById('play-ep-sort');
+  if (pSort) {
+    let desc = false;
+    pSort.addEventListener('click', () => {
+      desc = !desc;
+      pSort.textContent = desc ? '正序选集 ↑' : '倒序选集 ↓';
+      document.querySelectorAll('.episode-grid').forEach((g) => {
+        const items = Array.from(g.children).reverse();
+        g.innerHTML = '';
+        items.forEach((el) => g.appendChild(el));
+      });
     });
   }
 </script>

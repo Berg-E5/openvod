@@ -54,8 +54,18 @@
     </section>
 
     <section class="panel-box" style="margin-bottom:28px">
+      <h2 style="margin-top:0">积分自助升级 VIP 会员组（签到/邀请积分直接兑换）</h2>
+      <div id="member-groups-list" class="plan-row"></div>
+    </section>
+
+    <section class="panel-box" style="margin-bottom:28px">
       <h2 style="margin-top:0">我的订单记录</h2>
       <div id="order-list" class="order-list"></div>
+    </section>
+
+    <section class="panel-box" style="margin-bottom:28px">
+      <h2 style="margin-top:0">积分收支明细账本</h2>
+      <div id="point-log-list" class="order-list"></div>
     </section>
 
     <section class="section">
@@ -83,27 +93,69 @@
     }
     const headers = { Authorization: 'Bearer ' + tok };
     try {
-      const [meRes, histRes, favRes, growthRes] = await Promise.all([
+      const [meRes, histRes, favRes, growthRes, grpRes, plRes] = await Promise.all([
         fetch('/api/v1/me', { headers }),
         fetch('/api/v1/me/histories', { headers }),
         fetch('/api/v1/me/favorites', { headers }),
         fetch('/api/v1/me/growth', { headers }),
+        fetch('/api/v1/public/member-groups'),
+        fetch('/api/v1/me/point-logs', { headers }),
       ]);
       if (!meRes.ok) throw new Error('unauthorized');
       const u = (await meRes.json()).data;
       const histories = (await histRes.json()).data.items || [];
       const favorites = (await favRes.json()).data.items || [];
       const growth = (await growthRes.json()).data || {};
+      const groups = (await grpRes.json()).data.items || [];
+      const pointLogs = (await plRes.json()).data.items || [];
 
       guest.classList.add('hidden');
       dash.classList.remove('hidden');
       document.getElementById('u-name').textContent = u.nickname || u.username;
-      const vipActive = u.vip_expire_at && new Date(u.vip_expire_at) > new Date();
-      document.getElementById('u-meta').textContent = `账号：${u.username} · 积分：${u.points || 0}` +
-        (vipActive ? ` · VIP 到期：${new Date(u.vip_expire_at).toLocaleDateString()}` : ' · 普通会员');
+      const vipActive = (u.group && u.group.can_watch_vip) || (u.vip_expire_at && new Date(u.vip_expire_at) > new Date());
+      document.getElementById('u-meta').textContent = `账号：${u.username} · 等级：${u.group?.name || '普通会员'} · 积分：${u.points || 0}` +
+        (u.group?.ad_free ? ' · 免广告特权' : '') +
+        (vipActive && u.vip_expire_at ? ` · VIP 到期：${new Date(u.vip_expire_at).toLocaleDateString()}` : '');
       const badge = document.getElementById('u-vip-badge');
-      badge.textContent = vipActive ? 'VIP 会员生效中' : '普通会员';
+      badge.textContent = u.group?.name || (vipActive ? 'VIP 会员' : '普通会员');
       badge.className = vipActive ? 'vip-pill active' : 'vip-pill';
+
+      const upgGroups = groups.filter((g) => g.upgrade_points > 0 && g.is_enabled);
+      const mgEl = document.getElementById('member-groups-list');
+      mgEl.innerHTML = upgGroups.map((g) => `
+        <button type="button" class="plan-card" data-upg-id="${g.id}">
+          <strong>${g.name} (${g.valid_days}天)</strong>
+          <span>${g.upgrade_points} 积分兑换</span>
+          <small class="meta">${g.ad_free ? '免广告 · ' : ''}点播 ${g.discount_pct}%</small>
+        </button>
+      `).join('');
+      mgEl.querySelectorAll('[data-upg-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const gid = Number(btn.dataset.upgId);
+          const r = await fetch('/api/v1/me/upgrade-group', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+            body: JSON.stringify({ group_id: gid })
+          });
+          const j = await r.json();
+          if (r.ok && j.code === 0) {
+            alert(`升级成功！已开通 ${j.data.group_name}，剩余积分：${j.data.balance}`);
+            window.OpenVODAuth.renderNavUser();
+            loadUserCenter();
+          } else {
+            alert(j.message || '兑换失败');
+          }
+        });
+      });
+
+      document.getElementById('point-log-list').innerHTML = pointLogs.length ? pointLogs.map((p) => `
+        <div class="order-row">
+          <div><strong>${p.remark || p.action}</strong><div class="meta">${new Date(p.created_at).toLocaleString()}</div></div>
+          <div style="text-align:right">
+            <strong style="color:${p.change_amount >= 0 ? '#34d399' : '#fb7185'}">${p.change_amount >= 0 ? '+' : ''}${p.change_amount} 积分</strong>
+            <div class="meta">余额 ${p.balance_after}</div>
+          </div>
+        </div>
+      `).join('') : '<p class="empty">暂无积分明细</p>';
 
       const chkBtn = document.getElementById('u-checkin-btn');
       if (growth.checked_in_today) {

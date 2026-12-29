@@ -57,6 +57,7 @@ func main() {
 		logger.Error("failed to run migrations", "err", err)
 		os.Exit(1)
 	}
+	_ = database.EnsureDefaultMemberGroups(db)
 	if err := database.SeedDefaults(db, cfg.App.Env != "production"); err != nil {
 		logger.Warn("seed defaults warning", "err", err)
 	}
@@ -289,7 +290,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("OpenVOD CMS v1.2.0 server listening",
+		logger.Info("OpenVOD CMS v1.3.0 server listening",
 			"addr", cfg.App.ListenAddr,
 			"db", cfg.Database.Driver,
 			"cache", cacheStore.Mode(),

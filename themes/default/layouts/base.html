@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}{{ theme_settings.site_title|default:"OpenVOD" }}{% endblock %}</title>
+  <title>{% if seo_meta and seo_meta.Title %}{{ seo_meta.Title }}{% else %}{% block title %}{{ theme_settings.site_title|default:"OpenVOD" }}{% endblock %}{% endif %}</title>
+  {% if seo_meta and seo_meta.Keywords %}<meta name="keywords" content="{{ seo_meta.Keywords }}" />{% endif %}
+  {% if seo_meta and seo_meta.Description %}<meta name="description" content="{{ seo_meta.Description }}" />{% endif %}
+  {% if seo_meta and seo_meta.Title %}<meta property="og:title" content="{{ seo_meta.Title }}" />{% endif %}
+  {% if seo_meta and seo_meta.Description %}<meta property="og:description" content="{{ seo_meta.Description }}" />{% endif %}
+  {% if seo_meta and seo_meta.Image %}<meta property="og:image" content="{{ seo_meta.Image }}" />{% endif %}
   <link rel="stylesheet" href="/theme-assets/style.css" />
   <style>:root { --brand: {{ theme_settings.primary_color|default:"#E11D48" }}; }</style>
   {% block head %}{% endblock %}
@@ -23,18 +28,22 @@
         {% for cat in site.Categories %}
           <a href="/category/{{ cat.Slug }}">{{ cat.Name }}</a>
         {% endfor %}
+        <a href="/rank">排行榜</a>
         <a href="/schedule">追番表</a>
         <a href="/topics">专题</a>
         <a href="/news">资讯</a>
         <a href="/actors">明星</a>
         <a href="/gbook">求片</a>
       </nav>
-      <form class="search-form" action="/search" method="get" role="search">
-        <input type="search" name="q" placeholder="搜索片名、演员..." value="{{ keyword }}" aria-label="搜索影片" />
-        <button type="submit" aria-label="搜索">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M21 21L16.65 16.65"/></svg>
-        </button>
-      </form>
+      <div class="search-wrap">
+        <form class="search-form" action="/search" method="get" role="search">
+          <input id="global-search-input" type="search" name="q" autocomplete="off" placeholder="搜索片名、演员..." value="{{ keyword }}" aria-label="搜索影片" />
+          <button type="submit" aria-label="搜索">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M21 21L16.65 16.65"/></svg>
+          </button>
+        </form>
+        <div id="search-suggest-box" class="suggest-box hidden"></div>
+      </div>
       <div id="nav-auth-slot" class="nav-auth">
         <button id="open-auth-btn" type="button" class="auth-btn">登录 / 注册</button>
       </div>
@@ -170,8 +179,11 @@
           if (!r.ok) throw new Error('expired');
           const j = await r.json();
           const u = j.data;
-          const isVip = u.vip_expire_at && new Date(u.vip_expire_at) > new Date();
-          slot.innerHTML = `<a href="/user" class="user-pill">${isVip ? '<span class="vip-tag">VIP</span>' : ''}${u.nickname || u.username}</a>`;
+          const isVip = (u.group && u.group.can_watch_vip) || (u.vip_expire_at && new Date(u.vip_expire_at) > new Date());
+          if (u.group && u.group.ad_free) {
+            document.querySelectorAll('.ad-slot').forEach((el) => el.classList.add('hidden'));
+          }
+          slot.innerHTML = `<a href="/user" class="user-pill">${isVip ? '<span class="vip-tag">' + (u.group?.name || 'VIP') + '</span>' : ''}${u.nickname || u.username}</a>`;
           return u;
         } catch {
           setToken('');
@@ -214,6 +226,45 @@
       });
 
       renderNavUser();
+
+      // Real-time Search Autocomplete & Hot Searches Dropdown
+      const sInp = document.getElementById('global-search-input');
+      const sBox = document.getElementById('search-suggest-box');
+      let sTimer = null;
+      async function fetchSuggest(q) {
+        try {
+          const r = await fetch('/api/v1/public/search/suggest?q=' + encodeURIComponent(q));
+          const j = await r.json();
+          const items = j.data?.items || [];
+          const hot = j.data?.hot || [];
+          if (q && items.length) {
+            sBox.innerHTML = items.map((v) => `
+              <a class="suggest-item" href="/video/${v.slug}">
+                <span>${v.title}</span>
+                <small class="meta">${v.release_year || ''} · ${v.remarks || ''}</small>
+              </a>
+            `).join('');
+            sBox.classList.remove('hidden');
+          } else if (!q && hot.length) {
+            sBox.innerHTML = '<div class="suggest-head">全站热搜</div><div class="suggest-hot">' +
+              hot.map((h) => `<a href="/search?q=${encodeURIComponent(h.keyword)}">${h.keyword}</a>`).join('') + '</div>';
+            sBox.classList.remove('hidden');
+          } else {
+            sBox.classList.add('hidden');
+          }
+        } catch {}
+      }
+      if (sInp && sBox) {
+        sInp.addEventListener('focus', () => fetchSuggest(sInp.value.trim()));
+        sInp.addEventListener('input', () => {
+          clearTimeout(sTimer);
+          sTimer = setTimeout(() => fetchSuggest(sInp.value.trim()), 200);
+        });
+        document.addEventListener('click', (e) => {
+          if (!sBox.contains(e.target) && e.target !== sInp) sBox.classList.add('hidden');
+        });
+      }
+
       return { getToken, setToken, openModal, renderNavUser };
     })();
   </script>

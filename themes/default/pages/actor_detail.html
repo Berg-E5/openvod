@@ -1,12 +1,32 @@
 {% extends "layouts/base.html" %}
 
-{% block title %}{{ actor.Name }} 参演与执导作品全集 - {{ theme_settings.site_title }}{% endblock %}
+{% block title %}{{ actor.Name }} 明星档案与作品全集 - {{ theme_settings.site_title }}{% endblock %}
 
 {% block content %}
-  <section class="panel-box" style="margin-bottom:24px">
-    <a href="/actors" class="meta">← 返回明星库</a>
-    <h1 style="margin:8px 0 4px">{{ actor.Name }}</h1>
-    <p class="meta">站内共收录 {{ actor.TotalWorks }} 部相关影视作品</p>
+  <section class="panel-box actor-profile-hero" style="margin-bottom:24px">
+    {% if actor.Profile and actor.Profile.AvatarURL %}
+      <img class="actor-portrait" src="{{ actor.Profile.AvatarURL }}" alt="{{ actor.Name }}" />
+    {% endif %}
+    <div style="flex:1">
+      <a href="/actors" class="meta">← 返回明星库</a>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 6px">
+        <h1 style="margin:0">{{ actor.Name }}</h1>
+        {% if actor.Profile and actor.Profile.EnglishName %}<span class="meta">{{ actor.Profile.EnglishName }}</span>{% endif %}
+        <button id="fav-actor-btn" type="button" class="ghost-btn sm-btn">收藏 TA (<span id="actor-fav-cnt">{% if actor.Profile %}{{ actor.Profile.FavoritesCount }}{% else %}0{% endif %}</span>)</button>
+      </div>
+      <p class="meta">
+        {% if actor.Profile %}
+          {% if actor.Profile.Profession %}{{ actor.Profile.Profession }} · {% endif %}
+          {% if actor.Profile.Gender %}{{ actor.Profile.Gender }} · {% endif %}
+          {% if actor.Profile.Region %}{{ actor.Profile.Region }} · {% endif %}
+          {% if actor.Profile.Birthday %}生日 {{ actor.Profile.Birthday }} · {% endif %}
+        {% endif %}
+        站内共收录 {{ actor.TotalWorks }} 部相关影视作品
+      </p>
+      {% if actor.Profile and actor.Profile.Biography %}
+        <p class="synopsis" style="margin-top:10px">{{ actor.Profile.Biography }}</p>
+      {% endif %}
+    </div>
   </section>
 
   {% if actor.DirectedWorks %}
@@ -44,4 +64,16 @@
     </div>
   </section>
   {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.getElementById('fav-actor-btn')?.addEventListener('click', async () => {
+    const r = await fetch('/api/v1/public/actors/' + encodeURIComponent("{{ actor.Name }}") + '/favorite', { method: 'POST' });
+    if (r.ok) {
+      const j = await r.json();
+      document.getElementById('actor-fav-cnt').textContent = j.data.favorites_count;
+    }
+  });
+</script>
 {% endblock %}
