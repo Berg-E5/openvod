@@ -14,10 +14,16 @@ export interface Video {
   synopsis: string;
   release_year: number;
   region: string;
+  language?: string;
+  genres?: string[];
+  directors?: string[];
+  actors?: string[];
   remarks: string;
   rating: number;
   hits_total?: number;
   hits_day?: number;
+  up_count?: number;
+  down_count?: number;
 }
 
 export interface BootstrapView {
@@ -37,9 +43,19 @@ export interface PlayLineGroup {
   episodes: Array<{ id: number; episode_no: number; title: string; is_vip?: boolean }>;
 }
 
+export interface VideoDownload {
+  id: number;
+  provider: string;
+  title: string;
+  download_url: string;
+  extract_code: string;
+  file_size: string;
+}
+
 export interface VideoDetailView {
   video: Video;
   play_lines: PlayLineGroup[];
+  downloads?: VideoDownload[];
   related: Video[];
 }
 
@@ -49,11 +65,17 @@ export interface PlayManifest {
   video_slug: string;
   episode_id: number;
   episode_title: string;
+  source_code?: string;
   source_name: string;
+  source_type?: string;
   playback: {
     mode: string;
     url: string;
     iframe_url: string;
+    play_tip?: string;
+    fallback_parsers?: string[];
+    preview_only?: boolean;
+    preview_sec?: number;
   };
   next_episode_id: number;
 }

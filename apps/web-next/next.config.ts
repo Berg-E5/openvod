@@ -12,6 +12,7 @@ const nextConfig: NextConfig = {
       { source: '/manifest.json', destination: `${backendOrigin}/manifest.json` },
       { source: '/sw.js', destination: `${backendOrigin}/sw.js` },
       { source: '/pwa-icon.svg', destination: `${backendOrigin}/pwa-icon.svg` },
+      { source: '/poster-fallback.svg', destination: `${backendOrigin}/poster-fallback.svg` },
     ];
   },
 };
