@@ -48,8 +48,9 @@ type VideoQuery struct {
 	Genre        string
 	Region       string
 	Year         int
+	Letter       string
 	Keyword      string
-	Sort         string // latest | hot | rating
+	Sort         string // latest | day | week | month | hot | rating
 	Page         int
 	PageSize     int
 }
@@ -167,6 +168,9 @@ func (s *Service) ListVideos(ctx context.Context, q VideoQuery) (*VideoListResul
 	if q.Year > 0 {
 		tx = tx.Where("videos.release_year = ?", q.Year)
 	}
+	if letter := strings.ToUpper(strings.TrimSpace(q.Letter)); letter != "" {
+		tx = tx.Where("videos.letter = ?", letter)
+	}
 	if q.Genre != "" {
 		// Cross-dialect fallback; Phase 2 switches to video_tags join / PG GIN operator
 		tx = tx.Where("videos.genres LIKE ?", "%\""+strings.TrimSpace(q.Genre)+"\"%")
@@ -216,6 +220,12 @@ func (s *Service) ListVideos(ctx context.Context, q VideoQuery) (*VideoListResul
 
 	orderClause := "videos.updated_at DESC"
 	switch q.Sort {
+	case "day":
+		orderClause = "videos.hits_day DESC, videos.hits_total DESC"
+	case "week":
+		orderClause = "videos.hits_week DESC, videos.hits_total DESC"
+	case "month":
+		orderClause = "videos.hits_month DESC, videos.hits_total DESC"
 	case "hot":
 		orderClause = "videos.hits_total DESC, videos.updated_at DESC"
 	case "rating":

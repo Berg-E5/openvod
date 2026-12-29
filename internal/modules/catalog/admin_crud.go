@@ -149,6 +149,9 @@ func (s *Service) CreateVideo(ctx context.Context, v *domain.Video) error {
 		return errors.New("请选择所属分类")
 	}
 	v.NormalizedTitle = normalizeSimple(v.Title)
+	if strings.TrimSpace(v.Letter) == "" {
+		v.Letter = ComputeLetter(v.Title)
+	}
 	if strings.TrimSpace(v.Slug) == "" {
 		v.Slug = fmt.Sprintf("v-%d-%s", time.Now().UnixMilli(), v.NormalizedTitle)
 		if len(v.Slug) > 150 {
@@ -178,8 +181,10 @@ type UpdateVideoInput struct {
 	Remarks         string             `json:"remarks"`
 	IsCompleted     bool               `json:"is_completed"`
 	Rating          float64            `json:"rating"`
+	Letter          string             `json:"letter"`
 	ScheduleWeekday int16              `json:"schedule_weekday"`
 	TVODPriceCents  int                `json:"tvod_price_cents"`
+	PointsPlay      int                `json:"points_play"`
 	Status          int16              `json:"status"`
 	IsFeatured      bool               `json:"is_featured"`
 	LockManualEdits bool               `json:"lock_manual_edits"`
@@ -241,11 +246,19 @@ func (s *Service) UpdateVideo(ctx context.Context, id int64, in UpdateVideoInput
 	existing.Remarks = in.Remarks
 	existing.IsCompleted = in.IsCompleted
 	existing.Rating = in.Rating
+	if strings.TrimSpace(in.Letter) != "" {
+		existing.Letter = strings.ToUpper(strings.TrimSpace(in.Letter))
+	} else if existing.Letter == "" {
+		existing.Letter = ComputeLetter(existing.Title)
+	}
 	if in.ScheduleWeekday >= 0 && in.ScheduleWeekday <= 7 {
 		existing.ScheduleWeekday = in.ScheduleWeekday
 	}
 	if in.TVODPriceCents >= 0 {
 		existing.TVODPriceCents = in.TVODPriceCents
+	}
+	if in.PointsPlay >= 0 {
+		existing.PointsPlay = in.PointsPlay
 	}
 	existing.Status = in.Status
 	existing.IsFeatured = in.IsFeatured
