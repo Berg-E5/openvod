@@ -156,7 +156,7 @@ func (e *Engine) HasTemplate(relPath string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func (e *Engine) Render(w http.ResponseWriter, templateFile string, data map[string]any) {
+func (e *Engine) RenderToString(templateFile string, data map[string]any) (string, error) {
 	e.mu.RLock()
 	set := e.templateSet
 	themeSettings := make(map[string]any, len(e.settings))
@@ -168,8 +168,7 @@ func (e *Engine) Render(w http.ResponseWriter, templateFile string, data map[str
 
 	tpl, err := set.FromFile(templateFile)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("template load error (%s): %v", templateFile, err), http.StatusInternalServerError)
-		return
+		return "", fmt.Errorf("template load error (%s): %w", templateFile, err)
 	}
 
 	ctx := pongo2.Context{
@@ -182,10 +181,17 @@ func (e *Engine) Render(w http.ResponseWriter, templateFile string, data map[str
 
 	out, err := tpl.Execute(ctx)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("template render error (%s): %v", templateFile, err), http.StatusInternalServerError)
+		return "", fmt.Errorf("template render error (%s): %w", templateFile, err)
+	}
+	return out, nil
+}
+
+func (e *Engine) Render(w http.ResponseWriter, templateFile string, data map[string]any) {
+	out, err := e.RenderToString(templateFile, data)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(out))
 }
