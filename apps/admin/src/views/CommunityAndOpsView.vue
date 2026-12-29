@@ -11,12 +11,14 @@ import {
   Save,
   Send,
   Trash2,
+  Upload,
   Zap,
 } from 'lucide-vue-next';
 import { adminApi, type GovernanceConfig, type GuestbookItem } from '../api/client';
 import {
   activeTab,
   comments,
+  confirmAction,
   friendLinks,
   governance,
   guestbooks,
@@ -124,6 +126,35 @@ async function exportBackup(format: 'json' | 'sqlite') {
     toastSuccess(`备份文件已开始下载：${name}`);
   } catch (err) {
     toastError(err);
+  }
+}
+
+const restoreInput = ref<HTMLInputElement | null>(null);
+const restoring = ref(false);
+function triggerRestorePicker() {
+  restoreInput.value?.click();
+}
+async function handleRestoreFile(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  const ok = await confirmAction({
+    title: '确认导入 JSON 备份恢复？',
+    message: `即将导入备份包「${file.name}」，将按主键增量覆盖/合并分类、影片、剧集、专题、资讯与站点配置（不会覆盖密文密钥），确认继续吗？`,
+    confirmText: '开始导入恢复',
+  });
+  if (!ok) return;
+  restoring.value = true;
+  try {
+    const res = await adminApi.restoreBackup(file);
+    const total = Object.values(res.restored || {}).reduce((a, b) => a + b, 0);
+    toastSuccess(`JSON 备份导入成功（源版本 ${res.source_version || '-'}，共恢复/合并 ${total} 条记录）`);
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  } finally {
+    restoring.value = false;
   }
 }
 
@@ -341,6 +372,8 @@ async function saveKeys() {
         <button type="button" class="btn secondary" @click="purgeHotCache"><RefreshCw :size="14" /> 清理全站热点缓存</button>
         <button type="button" class="btn secondary" @click="reindexSearch"><RefreshCw :size="14" /> 重建检索索引</button>
         <button v-if="isSuperAdmin" type="button" class="btn secondary" @click="exportBackup('json')"><Download :size="14" /> 导出 JSON 备份</button>
+        <button v-if="isSuperAdmin" type="button" class="btn secondary" :disabled="restoring" @click="triggerRestorePicker"><Upload :size="14" /> {{ restoring ? '恢复中...' : '导入 JSON 恢复' }}</button>
+        <input ref="restoreInput" type="file" accept=".json,application/json" style="display:none" @change="handleRestoreFile" />
         <button v-if="isSuperAdmin && setupStatus.db_driver === 'sqlite'" type="button" class="btn secondary" @click="exportBackup('sqlite')"><Database :size="14" /> 导出 SQLite 快照</button>
       </div>
       <div class="toolbar-group">

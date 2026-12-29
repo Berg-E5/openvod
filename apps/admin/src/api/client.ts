@@ -1000,4 +1000,12 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({ to_email }),
     }),
+  restoreBackup: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch<{ source_version: string; restored: Record<string, number> }>('/admin/ops/restore', {
+      method: 'POST',
+      body: fd,
+    });
+  },
 };

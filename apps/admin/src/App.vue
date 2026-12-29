@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { defineAsyncComponent, onMounted } from 'vue';
 import { activeTab, bootAdmin, booting, currentUser, setupStatus } from './stores/adminStore';
 import AdminShell from './components/layout/AdminShell.vue';
 import AuthViews from './views/AuthViews.vue';
-import CategoriesView from './views/CategoriesView.vue';
-import CollectorView from './views/CollectorView.vue';
-import CommerceView from './views/CommerceView.vue';
-import CommunityAndOpsView from './views/CommunityAndOpsView.vue';
-import DashboardView from './views/DashboardView.vue';
-import EcosystemView from './views/EcosystemView.vue';
-import EditorialView from './views/EditorialView.vue';
-import MediaAndSourcesView from './views/MediaAndSourcesView.vue';
-import VideosView from './views/VideosView.vue';
+
+// Domain-level async code splitting to keep initial Admin Console bundle lean
+const DashboardView = defineAsyncComponent(() => import('./views/DashboardView.vue'));
+const VideosView = defineAsyncComponent(() => import('./views/VideosView.vue'));
+const CategoriesView = defineAsyncComponent(() => import('./views/CategoriesView.vue'));
+const CollectorView = defineAsyncComponent(() => import('./views/CollectorView.vue'));
+const MediaAndSourcesView = defineAsyncComponent(() => import('./views/MediaAndSourcesView.vue'));
+const CommerceView = defineAsyncComponent(() => import('./views/CommerceView.vue'));
+const EditorialView = defineAsyncComponent(() => import('./views/EditorialView.vue'));
+const CommunityAndOpsView = defineAsyncComponent(() => import('./views/CommunityAndOpsView.vue'));
+const EcosystemView = defineAsyncComponent(() => import('./views/EcosystemView.vue'));
 
 onMounted(bootAdmin);
 </script>

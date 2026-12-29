@@ -67,7 +67,7 @@ function switchDomain(domainId: DomainKey) {
           </span>
           <span class="brand-text">
             <strong>OpenVOD</strong>
-            <span class="brand-ver">v1.7</span>
+            <span class="brand-ver">v1.8</span>
           </span>
         </button>
 
