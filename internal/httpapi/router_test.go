@@ -203,7 +203,7 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	}
 	rrSW := httptest.NewRecorder()
 	h.ServeHTTP(rrSW, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
-	if rrSW.Code != http.StatusOK || !bytes.Contains(rrSW.Body.Bytes(), []byte("openvod-pwa-v1")) {
+	if rrSW.Code != http.StatusOK || !bytes.Contains(rrSW.Body.Bytes(), []byte("openvod-pwa-v2")) {
 		t.Fatalf("invalid /sw.js (%d)", rrSW.Code)
 	}
 	rrFallback := httptest.NewRecorder()

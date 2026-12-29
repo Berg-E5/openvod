@@ -73,14 +73,18 @@ func mountSystemAndSSRRoutes(r chi.Router, deps Dependencies) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Service-Worker-Allowed", "/")
 		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write([]byte(`const CACHE_NAME='openvod-pwa-v1';
+		_, _ = w.Write([]byte(`const CACHE_NAME='openvod-pwa-v2';
 self.addEventListener('install',e=>{self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE_NAME).map(k=>caches.delete(k)))));self.clients.claim();});
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET'||u.pathname.startsWith('/api/')||u.pathname.startsWith('/media/')||u.pathname.endsWith('.ts')||u.pathname.endsWith('.m3u8')) return;
-  if(u.pathname.startsWith('/theme-assets/')||u.pathname==='/pwa-icon.svg'){
+  if(u.pathname==='/pwa-icon.svg'||u.pathname==='/poster-fallback.svg'){
     e.respondWith(caches.open(CACHE_NAME).then(c=>c.match(e.request).then(hit=>hit||fetch(e.request).then(res=>{if(res.ok)c.put(e.request,res.clone());return res;}))));
+    return;
+  }
+  if(u.pathname.startsWith('/theme-assets/')&&u.searchParams.has('theme')){
+    e.respondWith(fetch(e.request).then(res=>{if(res.ok){const cp=res.clone();caches.open(CACHE_NAME).then(c=>c.put(e.request,cp));}return res;}).catch(()=>caches.match(e.request)));
   }
 });`))
 	})
@@ -188,6 +192,11 @@ self.addEventListener('fetch',e=>{
 		}
 
 		r.Handle("/theme-assets/*", http.StripPrefix("/theme-assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("theme") != "" {
+				w.Header().Set("Cache-Control", "public, max-age=300, must-revalidate")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+			}
 			http.FileServer(http.Dir(deps.Theme.StaticDir())).ServeHTTP(w, r)
 		})))
 
