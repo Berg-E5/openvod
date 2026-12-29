@@ -5,7 +5,7 @@
   <section class="hero-grid">
     {% for v in home.Featured %}
     <a class="hero-card" href="/video/{{ v.Slug }}">
-      <img src="{{ v.BackdropURL|default:v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+      <img src="{{ v.BackdropURL|default:v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
       <div class="hero-overlay">
         <span class="badge">{{ v.Remarks|default:"精选" }}</span>
         <h1>{{ v.Title }}</h1>
@@ -24,12 +24,12 @@
       {% for v in home.Latest %}
       <a class="vod-card" href="/video/{{ v.Slug }}">
         <div class="poster-wrap">
-          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
           <span class="tag">{{ v.Remarks|default:"HD" }}</span>
-          {% if v.Rating > 0 %}<span class="score">{{ v.Rating }}</span>{% endif %}
+          {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
         </div>
         <h3>{{ v.Title }}</h3>
-        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+        <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
       </a>
       {% empty %}
       <p class="empty">暂无影片，请登录管理后台配置 MacCMS 采集源或上传自有片源。</p>
@@ -48,11 +48,11 @@
       {% for v in sec.Videos %}
       <a class="vod-card" href="/video/{{ v.Slug }}">
         <div class="poster-wrap">
-          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
           <span class="tag">{{ v.Remarks|default:"HD" }}</span>
         </div>
         <h3>{{ v.Title }}</h3>
-        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+        <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
       </a>
       {% endfor %}
     </div>

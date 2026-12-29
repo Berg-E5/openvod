@@ -26,11 +26,11 @@
     <div class="vod-grid">
       <a class="vod-card" href="/video/{{ related_video.Slug }}">
         <div class="poster-wrap">
-          <img src="{{ related_video.PosterURL }}" alt="{{ related_video.Title }}" loading="lazy" />
+          <img src="{{ related_video.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ related_video.Title }}" loading="lazy" />
           <span class="tag">{{ related_video.Remarks|default:"HD" }}</span>
         </div>
         <h3>{{ related_video.Title }}</h3>
-        <p class="meta">{{ related_video.ReleaseYear }} · {{ related_video.Region }}</p>
+        <p class="meta">{% if related_video.ReleaseYear > 0 %}{{ related_video.ReleaseYear }}{% if related_video.Region %} · {% endif %}{% endif %}{{ related_video.Region|default:"精选" }}</p>
       </a>
     </div>
   </section>

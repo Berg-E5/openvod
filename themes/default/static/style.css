@@ -19,7 +19,7 @@ button, a { cursor: pointer; }
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
 }
 .nav-inner { display: flex; align-items: center; gap: 20px; height: 64px; }
-.brand { display: inline-flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 800; color: var(--brand, #E11D48); letter-spacing: 0.4px; }
+.brand { display: inline-flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 800; color: var(--brand, #E11D48); letter-spacing: 0.4px; white-space: nowrap; flex-shrink: 0; }
 .nav-links { display: flex; gap: 14px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; font-size: 14px; color: #cbd5e1; }
 .nav-links::-webkit-scrollbar { display: none; }
 .nav-links a { white-space: nowrap; flex-shrink: 0; transition: color .2s ease; }
@@ -258,3 +258,21 @@ button, a { cursor: pointer; }
 .rl-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .actor-profile-hero { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
 .actor-portrait { width: 140px; height: 196px; object-fit: cover; border-radius: 12px; border: 1px solid #2b2d56; flex-shrink: 0; }
+
+/* V1.8 Mobile PWA Bottom App Tab Bar */
+.mobile-tabbar { display: none; }
+@media (max-width: 768px) {
+  .mobile-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
+    display: grid; grid-template-columns: repeat(5, 1fr);
+    background: rgba(8, 9, 20, 0.94); backdrop-filter: blur(18px);
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-tabbar a {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    font-size: 11px; color: #94a3b8; font-weight: 500; padding: 4px 0; border-radius: 8px;
+  }
+  .mobile-tabbar a.active { color: var(--brand, #E11D48); font-weight: 700; }
+  .footer { padding-bottom: 84px; }
+}

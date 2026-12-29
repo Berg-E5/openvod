@@ -38,7 +38,7 @@ button, a { cursor: pointer; }
 }
 .nav-inner { display: flex; align-items: center; gap: 20px; height: 64px; }
 .brand {
-  display: inline-flex; align-items: center; gap: 8px;
+  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex-shrink: 0;
   font-size: 20px; font-weight: 800; color: var(--brand); letter-spacing: -0.02em;
 }
 .nav-links { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; font-size: 14px; font-weight: 500; color: var(--ink-secondary); }
@@ -362,12 +362,27 @@ button, a { cursor: pointer; }
 .actor-profile-hero { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
 .actor-portrait { width: 140px; height: 196px; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); box-shadow: var(--shadow-sm); flex-shrink: 0; }
 
+.mobile-tabbar { display: none; }
 @media (max-width: 900px) { .party-layout { grid-template-columns: 1fr; } .party-chat-col { height: 340px; } }
 @media (max-width: 768px) {
   .detail-hero { grid-template-columns: 1fr; }
   .search-form input { width: 110px; }
-  .nav-links { gap: 8px; font-size: 13px; overflow-x: auto; }
+  .nav-links { gap: 6px; font-size: 13px; }
   .redeem-row { flex-direction: column; }
+  .mobile-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
+    display: grid; grid-template-columns: repeat(5, 1fr);
+    background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(18px);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-tabbar a {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    font-size: 11px; color: var(--ink-muted); font-weight: 500; padding: 4px 0; border-radius: 8px;
+  }
+  .mobile-tabbar a.active { color: var(--brand); font-weight: 700; }
+  .footer { padding-bottom: 84px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

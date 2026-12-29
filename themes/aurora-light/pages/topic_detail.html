@@ -14,11 +14,11 @@
     {% for v in videos %}
     <a class="vod-card" href="/video/{{ v.Slug }}">
       <div class="poster-wrap">
-        <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+        <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
         <span class="tag">{{ v.Remarks|default:"HD" }}</span>
       </div>
       <h3>{{ v.Title }}</h3>
-      <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+      <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
     </a>
     {% empty %}
     <p class="empty">该专题下暂无影片。</p>

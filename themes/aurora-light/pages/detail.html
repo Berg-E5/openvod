@@ -10,13 +10,13 @@
 
 {% block content %}
   <article class="detail-hero backdrop-hero" {% if detail.Video.BackdropURL or detail.Video.PosterURL %}style="--hero-bg:url('{{ detail.Video.BackdropURL|default:detail.Video.PosterURL }}')"{% endif %}>
-    <img class="detail-poster" src="{{ detail.Video.PosterURL }}" alt="{{ detail.Video.Title }}" />
+    <img class="detail-poster" src="{{ detail.Video.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ detail.Video.Title }}" />
     <div class="detail-info">
       <div class="detail-title-row">
         <h1>{{ detail.Video.Title }}</h1>
-        {% if detail.Video.Rating > 0 %}<span class="rating-pill">{{ detail.Video.Rating }}</span>{% endif %}
+        {% if detail.Video.Rating > 0 %}<span class="rating-pill">{{ detail.Video.Rating|floatformat:1 }}</span>{% endif %}
       </div>
-      <p class="meta">{{ detail.Video.ReleaseYear }} · {{ detail.Video.Region }} · {{ detail.Video.Language }} · {{ detail.Video.Remarks }} · 热度 {{ detail.Video.HitsTotal }}</p>
+      <p class="meta">{% if detail.Video.ReleaseYear > 0 %}{{ detail.Video.ReleaseYear }} · {% endif %}{{ detail.Video.Region }} · {{ detail.Video.Language }} · {{ detail.Video.Remarks }} · 热度 {{ detail.Video.HitsTotal }}</p>
       {% if detail.Video.Genres %}
       <div class="genre-tags">
         {% for g in detail.Video.Genres %}<span class="genre-chip">{{ g }}</span>{% endfor %}
@@ -115,11 +115,11 @@
       {% for v in detail.Related %}
       <a class="vod-card" href="/video/{{ v.Slug }}">
         <div class="poster-wrap">
-          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
           <span class="tag">{{ v.Remarks|default:"HD" }}</span>
         </div>
         <h3>{{ v.Title }}</h3>
-        <p class="meta">{{ v.ReleaseYear }} · {{ v.Region }}</p>
+        <p class="meta">{% if v.ReleaseYear > 0 %}{{ v.ReleaseYear }}{% if v.Region %} · {% endif %}{% endif %}{{ v.Region|default:"精选" }}</p>
       </a>
       {% endfor %}
     </div>

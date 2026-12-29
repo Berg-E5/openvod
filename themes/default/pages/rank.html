@@ -19,13 +19,13 @@
       {% for v in rankings.Overall %}
       <a class="vod-card" href="/video/{{ v.Slug }}">
         <div class="poster-wrap">
-          <img src="{{ v.PosterURL }}" alt="{{ v.Title }}" loading="lazy" />
+          <img src="{{ v.PosterURL|default:"/poster-fallback.svg" }}" alt="{{ v.Title }}" loading="lazy" />
           <span class="rank-badge rank-{{ forloop.Counter }}">{{ forloop.Counter }}</span>
           <span class="tag">{{ v.Remarks|default:"HD" }}</span>
-          {% if v.Rating > 0 %}<span class="score">{{ v.Rating }}</span>{% endif %}
+          {% if v.Rating > 0 %}<span class="score">{{ v.Rating|floatformat:1 }}</span>{% endif %}
         </div>
         <h3>{{ v.Title }}</h3>
-        <p class="meta">热度 {{ v.HitsTotal }} · {{ v.ReleaseYear }}</p>
+        <p class="meta">热度 {{ v.HitsTotal }}{% if v.ReleaseYear > 0 %} · {{ v.ReleaseYear }}{% endif %}</p>
       </a>
       {% empty %}
       <p class="empty">暂无上榜影片</p>
@@ -48,7 +48,7 @@
             <a href="/video/{{ v.Slug }}">
               <span class="rl-idx rank-{{ forloop.Counter }}">{{ forloop.Counter }}</span>
               <span class="rl-title">{{ v.Title }}</span>
-              <span class="meta">{{ v.Remarks|default:v.Rating }}</span>
+              <span class="meta">{{ v.Remarks|default:v.Rating|floatformat:1 }}</span>
             </a>
           </li>
           {% empty %}
