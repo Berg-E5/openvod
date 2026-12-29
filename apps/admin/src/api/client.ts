@@ -231,6 +231,85 @@ export interface CollectSourceItem {
   cron_expr: string;
   is_enabled: boolean;
   last_synced_at?: string;
+  last_cursor?: string;
+}
+
+export interface VideoDownloadItem {
+  id?: number;
+  video_id?: number;
+  provider: string;
+  title: string;
+  download_url: string;
+  extract_code: string;
+  file_size: string;
+  sort_order?: number;
+}
+
+export interface CollectRules {
+  filter_keywords: string[];
+  replace_rules: string[];
+  update_fields: string[];
+  min_year: number;
+  random_hits_min: number;
+  random_hits_max: number;
+  default_status: number;
+  sync_downloads: boolean;
+  push_secret: string;
+}
+
+export interface ArticleItem {
+  id: number;
+  slug: string;
+  title: string;
+  category: string;
+  cover_url: string;
+  summary: string;
+  content_html: string;
+  author: string;
+  related_video_id?: number | null;
+  hits: number;
+  status: number;
+  published_at: string;
+}
+
+export interface VideoReportItem {
+  id: number;
+  video_id: number;
+  episode_id: number;
+  video_title: string;
+  source_code: string;
+  reason: string;
+  detail: string;
+  status: string;
+  admin_note: string;
+  created_at: string;
+}
+
+export interface GuestbookItem {
+  id: number;
+  author_name: string;
+  category: string;
+  content: string;
+  admin_reply: string;
+  status: string;
+  created_at: string;
+}
+
+export interface FriendLinkItem {
+  id: number;
+  name: string;
+  url: string;
+  logo_url: string;
+  sort_order: number;
+  is_enabled: boolean;
+}
+
+export interface SitePopupConfig {
+  enabled: boolean;
+  title: string;
+  content_html: string;
+  version: string;
+  button_text: string;
 }
 
 export interface RemoteCategory {
@@ -440,10 +519,10 @@ export const adminApi = {
       method: 'PUT',
       body: JSON.stringify({ mappings }),
     }),
-  runCollect: (id: number, hours: number) =>
+  runCollect: (id: number, hours: number, startPage = 1) =>
     apiFetch<CollectLogItem>(`/admin/collect/sources/${id}/run`, {
       method: 'POST',
-      body: JSON.stringify({ hours }),
+      body: JSON.stringify({ hours, start_page: startPage }),
     }),
   cancelCollect: (logId: number) =>
     apiFetch<{ cancelled: boolean }>(`/admin/collect/logs/${logId}/cancel`, { method: 'POST' }),
@@ -575,4 +654,48 @@ export const adminApi = {
       method: 'PUT',
       body: JSON.stringify({ group_name, key_name, value, is_secret }),
     }),
+
+  // V1.2: MacCMS Parity Operations (Batch, Downloads, Collector Rules, Articles, Reports, Guestbook, Links, Popup)
+  batchVideos: (payload: Record<string, unknown>) =>
+    apiFetch<{ affected: number }>('/admin/videos/batch', { method: 'POST', body: JSON.stringify(payload) }),
+  listVideoDownloads: (videoId: number) =>
+    apiFetch<{ items: VideoDownloadItem[] }>(`/admin/videos/${videoId}/downloads`),
+  saveVideoDownloads: (videoId: number, items: VideoDownloadItem[]) =>
+    apiFetch<{ saved: number }>(`/admin/videos/${videoId}/downloads`, {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    }),
+
+  getCollectRules: () => apiFetch<CollectRules>('/admin/collect/rules'),
+  saveCollectRules: (rules: CollectRules) =>
+    apiFetch<CollectRules>('/admin/collect/rules', { method: 'PUT', body: JSON.stringify(rules) }),
+
+  listArticles: () => apiFetch<{ items: ArticleItem[] }>('/admin/articles'),
+  createArticle: (payload: Partial<ArticleItem>) =>
+    apiFetch<ArticleItem>('/admin/articles', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteArticle: (id: number) => apiFetch<{ deleted: number }>(`/admin/articles/${id}`, { method: 'DELETE' }),
+
+  listReports: () => apiFetch<{ items: VideoReportItem[] }>('/admin/reports'),
+  resolveReport: (id: number, status: string, admin_note = '') =>
+    apiFetch<VideoReportItem>(`/admin/reports/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ status, admin_note }),
+    }),
+
+  listGuestbook: () => apiFetch<{ items: GuestbookItem[] }>('/admin/gbook'),
+  replyGuestbook: (id: number, reply: string, status = 'fulfilled') =>
+    apiFetch<GuestbookItem>(`/admin/gbook/${id}/reply`, {
+      method: 'PUT',
+      body: JSON.stringify({ reply, status }),
+    }),
+  deleteGuestbook: (id: number) => apiFetch<{ deleted: number }>(`/admin/gbook/${id}`, { method: 'DELETE' }),
+
+  listLinks: () => apiFetch<{ items: FriendLinkItem[] }>('/admin/links'),
+  createLink: (payload: Partial<FriendLinkItem>) =>
+    apiFetch<FriendLinkItem>('/admin/links', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteLink: (id: number) => apiFetch<{ deleted: number }>(`/admin/links/${id}`, { method: 'DELETE' }),
+
+  getSitePopup: () => apiFetch<SitePopupConfig>('/admin/site/popup'),
+  saveSitePopup: (cfg: SitePopupConfig) =>
+    apiFetch<SitePopupConfig>('/admin/site/popup', { method: 'PUT', body: JSON.stringify(cfg) }),
 };

@@ -6,14 +6,18 @@ import {
   setToken,
   type AdSlotItem,
   type AdminUser,
+  type ArticleItem,
   type AuditLogItem,
   type CategoryItem,
   type CollectLogItem,
   type CollectMappingItem,
+  type CollectRules,
   type CollectSourceItem,
   type CommentItem,
   type DashboardStats,
   type EpisodeItem,
+  type FriendLinkItem,
+  type GuestbookItem,
   type HealthLogItem,
   type HealthReport,
   type MediaAssetItem,
@@ -26,15 +30,18 @@ import {
   type RemoteCategory,
   type SearchKeywordItem,
   type SetupStatus,
+  type SitePopupConfig,
   type StoreAppItem,
   type ThemeManifest,
   type TopicItem,
   type TOTPSetupInfo,
   type TranscodeJobItem,
+  type VideoDownloadItem,
   type VideoItem,
+  type VideoReportItem,
 } from './api/client';
 
-type TabKey = 'dashboard' | 'videos' | 'media' | 'categories' | 'topics' | 'collector' | 'sources' | 'store' | 'orders' | 'cards' | 'ads' | 'insights' | 'themes' | 'plugins' | 'comments' | 'security';
+type TabKey = 'dashboard' | 'videos' | 'media' | 'categories' | 'topics' | 'articles' | 'collector' | 'sources' | 'store' | 'orders' | 'cards' | 'ads' | 'feedback' | 'operations' | 'insights' | 'themes' | 'plugins' | 'comments' | 'security';
 
 const setupStatus = ref<SetupStatus>({ installed: true, site_name: 'OpenVOD', admin_path: '/panel-openvod', db_driver: 'sqlite' });
 const currentUser = ref<AdminUser | null>(null);
@@ -106,6 +113,32 @@ const migratorForm = reactive({
 const migratorResult = ref<MigrationReport | null>(null);
 const originURL = typeof window !== 'undefined' ? window.location.origin : '';
 
+// V1.2 state: Batch Ops, Downloads, Collector Governance Rules, Articles, Reports, Guestbook, Links & Popup
+const selectedVideoIds = ref<number[]>([]);
+const batchCategoryId = ref<number>(0);
+const dlModalVideo = ref<VideoItem | null>(null);
+const editableDownloads = ref<VideoDownloadItem[]>([]);
+const collectRulesForm = reactive({
+  filter_keywords_text: '',
+  replace_rules_text: '',
+  update_fields: ['episodes', 'remarks', 'downloads'] as string[],
+  min_year: 0,
+  random_hits_min: 0,
+  random_hits_max: 0,
+  default_status: 1,
+  sync_downloads: true,
+  push_secret: '',
+});
+const articles = ref<ArticleItem[]>([]);
+const articleForm = reactive({ title: '', slug: '', category: '影视资讯', cover_url: '', summary: '', content_html: '', author: '编辑部', related_video_id: 0 });
+const videoReports = ref<VideoReportItem[]>([]);
+const guestbooks = ref<GuestbookItem[]>([]);
+const gbReplyMap = reactive<Record<number, string>>({});
+const friendLinks = ref<FriendLinkItem[]>([]);
+const linkForm = reactive({ name: '', url: '', sort_order: 10 });
+const sitePopup = reactive<SitePopupConfig>({ enabled: false, title: '站点防失联公告', content_html: '', version: 'v1', button_text: '我知道了' });
+const sysSettingsForm = reactive({ tmdb_api_key: '', epay_api_url: '', epay_pid: '', epay_key: '', stripe_webhook_secret: '' });
+
 // Upload state (Phase 2)
 const uploadOpts = reactive({
   preset: 'auto_remux',
@@ -144,7 +177,7 @@ const editableEpisodes = ref<EpisodeItem[]>([]);
 
 // Create forms
 const catForm = reactive({ name: '', slug: '', sort_order: 10 });
-const psForm = reactive({ code: '', name: '', source_type: 'external_m3u8', primary_parser: '' });
+const psForm = reactive({ code: '', name: '', source_type: 'external_m3u8', primary_parser: '', fallback_parsers_text: '' });
 const csForm = reactive({ name: '', api_url: '', rate_limit_qps: 5, cron_expr: '@hourly' });
 
 // Mapping modal
@@ -268,7 +301,7 @@ async function connectTranscodeSSE() {
 
 async function refreshAll() {
   try {
-    const [d, c, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa] = await Promise.all([
+    const [d, c, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa, cr, arts, reps, gbs, fls, pop] = await Promise.all([
       adminApi.getDashboard(),
       adminApi.listCategories(),
       adminApi.listVideos(videoSearch.value),
@@ -288,6 +321,12 @@ async function refreshAll() {
       adminApi.listOrders(),
       adminApi.listHealthLogs(),
       adminApi.getSearchAnalytics(),
+      adminApi.getCollectRules(),
+      adminApi.listArticles(),
+      adminApi.listReports(),
+      adminApi.listGuestbook(),
+      adminApi.listLinks(),
+      adminApi.getSitePopup(),
     ]);
     stats.value = d;
     categories.value = c.items ?? [];
@@ -312,6 +351,219 @@ async function refreshAll() {
     healthLogs.value = hl.items ?? [];
     hotSearches.value = sa.hot ?? [];
     missingSearches.value = sa.missing ?? [];
+    collectRulesForm.filter_keywords_text = (cr.filter_keywords ?? []).join(', ');
+    collectRulesForm.replace_rules_text = (cr.replace_rules ?? []).join('\n');
+    collectRulesForm.update_fields = cr.update_fields ?? ['episodes', 'remarks', 'downloads'];
+    collectRulesForm.min_year = cr.min_year ?? 0;
+    collectRulesForm.random_hits_min = cr.random_hits_min ?? 0;
+    collectRulesForm.random_hits_max = cr.random_hits_max ?? 0;
+    collectRulesForm.default_status = cr.default_status ?? 1;
+    collectRulesForm.sync_downloads = cr.sync_downloads ?? true;
+    collectRulesForm.push_secret = cr.push_secret ?? '';
+    articles.value = arts.items ?? [];
+    videoReports.value = reps.items ?? [];
+    guestbooks.value = gbs.items ?? [];
+    friendLinks.value = fls.items ?? [];
+    Object.assign(sitePopup, pop);
+    if (!batchCategoryId.value && categories.value.length) batchCategoryId.value = categories.value[0].id;
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// --- V1.2 MacCMS Parity Actions ---
+function toggleSelectAllVideos(e: Event) {
+  const checked = (e.target as HTMLInputElement).checked;
+  selectedVideoIds.value = checked ? videos.value.map((v) => v.id) : [];
+}
+
+async function runBatchVideos(action: string) {
+  if (!selectedVideoIds.value.length) {
+    fail('请先勾选至少一部影片');
+    return;
+  }
+  if (action === 'delete' && !confirm(`确认批量删除已勾选的 ${selectedVideoIds.value.length} 部影片？`)) return;
+  try {
+    const payload: Record<string, unknown> = { ids: selectedVideoIds.value, action };
+    if (action === 'move_category') payload.category_id = batchCategoryId.value;
+    if (action === 'set_vip') payload.preview_sec = 300;
+    if (action === 'random_hits') { payload.hits_min = 200; payload.hits_max = 3000; }
+    const res = await adminApi.batchVideos(payload);
+    selectedVideoIds.value = [];
+    flash(`批量操作 (${action}) 成功，共影响 ${res.affected} 条记录`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function openDownloads(v: VideoItem) {
+  dlModalVideo.value = v;
+  try {
+    const res = await adminApi.listVideoDownloads(v.id);
+    editableDownloads.value = (res.items ?? []).map((x) => ({ ...x }));
+  } catch (err) {
+    fail(err);
+  }
+}
+
+function addDownloadRow() {
+  editableDownloads.value.push({ provider: 'quark', title: '4K 原盘资源', download_url: '', extract_code: '', file_size: '' });
+}
+
+async function saveDownloads() {
+  if (!dlModalVideo.value) return;
+  try {
+    await adminApi.saveVideoDownloads(dlModalVideo.value.id, editableDownloads.value);
+    flash('网盘 / 磁力下载资源已保存');
+    dlModalVideo.value = null;
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveCollectRulesConfig() {
+  try {
+    const rules: CollectRules = {
+      filter_keywords: collectRulesForm.filter_keywords_text.split(/[,，\n]/).map((s) => s.trim()).filter(Boolean),
+      replace_rules: collectRulesForm.replace_rules_text.split('\n').map((s) => s.trim()).filter(Boolean),
+      update_fields: [...collectRulesForm.update_fields],
+      min_year: collectRulesForm.min_year,
+      random_hits_min: collectRulesForm.random_hits_min,
+      random_hits_max: collectRulesForm.random_hits_max,
+      default_status: collectRulesForm.default_status,
+      sync_downloads: collectRulesForm.sync_downloads,
+      push_secret: collectRulesForm.push_secret.trim(),
+    };
+    await adminApi.saveCollectRules(rules);
+    flash('采集过滤/净化/二次更新规则与火车头推送配置已保存生效！');
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function resumeCollectFromPage(src: CollectSourceItem) {
+  const defaultPage = src.last_cursor || '1';
+  const input = prompt(`输入「${src.name}」断点续采起始页码（上次中断页：${defaultPage}）：`, defaultPage);
+  if (!input) return;
+  const page = Math.max(1, Number(input) || 1);
+  try {
+    await adminApi.runCollect(src.id, 0, page);
+    flash(`已从第 ${page} 页启动断点续采任务`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function addArticle() {
+  try {
+    await adminApi.createArticle({
+      title: articleForm.title,
+      slug: articleForm.slug,
+      category: articleForm.category,
+      cover_url: articleForm.cover_url,
+      summary: articleForm.summary,
+      content_html: articleForm.content_html,
+      author: articleForm.author,
+      related_video_id: articleForm.related_video_id > 0 ? articleForm.related_video_id : null,
+      status: 1,
+    });
+    articleForm.title = '';
+    articleForm.slug = '';
+    articleForm.cover_url = '';
+    articleForm.summary = '';
+    articleForm.content_html = '';
+    articleForm.related_video_id = 0;
+    flash('影视资讯文章已发布（已自动纳入 Sitemap）');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function removeArticle(id: number) {
+  try {
+    await adminApi.deleteArticle(id);
+    flash('文章已删除');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function markReport(id: number, status: string) {
+  try {
+    await adminApi.resolveReport(id, status, status === 'resolved' ? '已核实修复' : '已忽略');
+    flash('报错工单状态已更新');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function submitGuestbookReply(g: GuestbookItem, status: string) {
+  try {
+    const reply = (gbReplyMap[g.id] ?? g.admin_reply) || (status === 'fulfilled' ? '已为您补齐片源，请前往站内搜索观看！' : '感谢反馈！');
+    await adminApi.replyGuestbook(g.id, reply, status);
+    flash('求片留言已回复');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function removeGuestbook(id: number) {
+  try {
+    await adminApi.deleteGuestbook(id);
+    flash('留言已删除');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function addFriendLink() {
+  try {
+    await adminApi.createLink({ ...linkForm, is_enabled: true });
+    linkForm.name = '';
+    linkForm.url = '';
+    flash('友情链接已添加并渲染至全站页脚');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function removeFriendLink(id: number) {
+  try {
+    await adminApi.deleteLink(id);
+    flash('友链已删除');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveSitePopupConfig() {
+  try {
+    await adminApi.saveSitePopup({ ...sitePopup });
+    flash('首页防失联弹窗公告已保存生效');
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function saveGlobalServiceKeys() {
+  try {
+    const jobs: Promise<unknown>[] = [];
+    if (sysSettingsForm.tmdb_api_key.trim()) jobs.push(adminApi.saveSetting('scraper', 'tmdb_api_key', sysSettingsForm.tmdb_api_key.trim(), true));
+    if (sysSettingsForm.epay_api_url.trim()) jobs.push(adminApi.saveSetting('payment', 'epay_api_url', sysSettingsForm.epay_api_url.trim(), false));
+    if (sysSettingsForm.epay_pid.trim()) jobs.push(adminApi.saveSetting('payment', 'epay_pid', sysSettingsForm.epay_pid.trim(), false));
+    if (sysSettingsForm.epay_key.trim()) jobs.push(adminApi.saveSetting('payment', 'epay_key', sysSettingsForm.epay_key.trim(), true));
+    if (sysSettingsForm.stripe_webhook_secret.trim()) jobs.push(adminApi.saveSetting('payment', 'stripe_webhook_secret', sysSettingsForm.stripe_webhook_secret.trim(), true));
+    await Promise.all(jobs);
+    flash('TMDB / 支付网关配置已持久化生效');
   } catch (err) {
     fail(err);
   }
@@ -753,17 +1005,23 @@ async function removeCategory(id: number) {
 
 async function addPlaySource() {
   try {
+    const fallbacks = psForm.fallback_parsers_text.split('\n').map((s) => s.trim()).filter(Boolean);
     await adminApi.createPlaySource({
       code: psForm.code,
       name: psForm.name,
       source_type: psForm.source_type,
-      parser_config: { mode: psForm.source_type === 'parser_iframe' ? 'iframe' : 'direct_hls', primary_parser: psForm.primary_parser },
+      parser_config: {
+        mode: psForm.source_type === 'parser_iframe' ? 'iframe' : 'direct_hls',
+        primary_parser: psForm.primary_parser,
+        fallback_parsers: fallbacks,
+      },
       is_enabled: true,
     });
     psForm.code = '';
     psForm.name = '';
     psForm.primary_parser = '';
-    flash('播放线路已新增');
+    psForm.fallback_parsers_text = '';
+    flash('播放线路已新增（支持多解析自动切换）');
     await refreshAll();
   } catch (err) {
     fail(err);
@@ -994,19 +1252,22 @@ onMounted(boot);
   <!-- 3. Main Admin Console -->
   <div v-else class="layout">
     <aside class="sidebar">
-      <div class="logo">OpenVOD <span>CMS v1.1</span></div>
+      <div class="logo">OpenVOD <span>CMS v1.2</span></div>
       <nav class="menu">
         <button :class="{ active: activeTab === 'dashboard' }" @click="activeTab = 'dashboard'">概览看板</button>
         <button :class="{ active: activeTab === 'videos' }" @click="activeTab = 'videos'">影片与剧集</button>
         <button :class="{ active: activeTab === 'media' }" @click="activeTab = 'media'">自有片源与转码</button>
         <button :class="{ active: activeTab === 'categories' }" @click="activeTab = 'categories'">分类管理</button>
         <button :class="{ active: activeTab === 'topics' }" @click="activeTab = 'topics'">专题影单</button>
+        <button :class="{ active: activeTab === 'articles' }" @click="activeTab = 'articles'">影视资讯</button>
         <button :class="{ active: activeTab === 'collector' }" @click="activeTab = 'collector'">MacCMS 采集</button>
         <button :class="{ active: activeTab === 'sources' }" @click="activeTab = 'sources'">播放线路</button>
         <button :class="{ active: activeTab === 'store' }" @click="activeTab = 'store'">应用商店</button>
         <button :class="{ active: activeTab === 'orders' }" @click="activeTab = 'orders'">订单与财务</button>
         <button :class="{ active: activeTab === 'cards' }" @click="activeTab = 'cards'">VIP 卡密</button>
         <button :class="{ active: activeTab === 'ads' }" @click="activeTab = 'ads'">广告位管理</button>
+        <button :class="{ active: activeTab === 'feedback' }" @click="activeTab = 'feedback'">报错与求片</button>
+        <button :class="{ active: activeTab === 'operations' }" @click="activeTab = 'operations'">友链与弹窗</button>
         <button :class="{ active: activeTab === 'insights' }" @click="activeTab = 'insights'">巡检与缺片</button>
         <button :class="{ active: activeTab === 'themes' }" @click="activeTab = 'themes'">主题与热切换</button>
         <button :class="{ active: activeTab === 'plugins' }" @click="activeTab = 'plugins'">Goja 插件沙箱</button>
@@ -1050,7 +1311,7 @@ onMounted(boot);
         </div>
       </section>
 
-      <!-- Videos & Episodes -->
+      <!-- Videos & Episodes (with MacCMS-grade Batch Operations & Cloud-Disk Downloads) -->
       <section v-else-if="activeTab === 'videos'">
         <div class="head-bar">
           <h1>影片与剧集管理</h1>
@@ -1060,12 +1321,30 @@ onMounted(boot);
             <button class="btn primary" @click="openCreateVideo">+ 新建影片</button>
           </div>
         </div>
+        <div v-if="selectedVideoIds.length" class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <strong>已选 {{ selectedVideoIds.length }} 部：</strong>
+          <button class="btn ghost sm" @click="runBatchVideos('publish')">批量上线</button>
+          <button class="btn ghost sm" @click="runBatchVideos('unpublish')">批量下架</button>
+          <button class="btn ghost sm" @click="runBatchVideos('feature')">设为推荐</button>
+          <button class="btn ghost sm" @click="runBatchVideos('set_vip')">全集设VIP</button>
+          <button class="btn ghost sm" @click="runBatchVideos('unset_vip')">取消VIP</button>
+          <button class="btn ghost sm" @click="runBatchVideos('random_hits')">随机点击量</button>
+          <select v-model.number="batchCategoryId" style="width:auto;padding:4px 8px">
+            <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
+          </select>
+          <button class="btn ghost sm" @click="runBatchVideos('move_category')">转移分类</button>
+          <button class="btn danger sm" @click="runBatchVideos('delete')">批量删除</button>
+        </div>
         <table class="table">
           <thead>
-            <tr><th>ID</th><th>片名</th><th>分类</th><th>年份/地区</th><th>备注</th><th>字段锁</th><th>操作</th></tr>
+            <tr>
+              <th style="width:34px"><input type="checkbox" style="width:auto" :checked="videos.length > 0 && selectedVideoIds.length === videos.length" @change="toggleSelectAllVideos" /></th>
+              <th>ID</th><th>片名</th><th>分类</th><th>年份/地区</th><th>备注</th><th>字段锁</th><th>操作</th>
+            </tr>
           </thead>
           <tbody>
             <tr v-for="v in videos" :key="v.id">
+              <td><input v-model="selectedVideoIds" type="checkbox" :value="v.id" style="width:auto" /></td>
               <td>{{ v.id }}</td>
               <td><strong>{{ v.title }}</strong> <span v-if="v.is_featured" class="pill">推荐</span></td>
               <td>{{ v.category?.name || v.category_id }}</td>
@@ -1075,6 +1354,7 @@ onMounted(boot);
               <td class="ops">
                 <button class="btn ghost sm" @click="openEditVideo(v)">编辑</button>
                 <button class="btn primary sm" @click="openEpisodes(v)">剧集</button>
+                <button class="btn ghost sm" @click="openDownloads(v)">网盘</button>
                 <button class="btn danger sm" @click="removeVideo(v.id)">删除</button>
               </td>
             </tr>
@@ -1196,12 +1476,57 @@ onMounted(boot);
                 <button class="btn ghost sm" @click="openMappingModal(s)">绑定分类</button>
                 <button class="btn primary sm" @click="triggerCollect(s.id, 24)">采今日</button>
                 <button class="btn ghost sm" @click="triggerCollect(s.id, 0)">采全量</button>
+                <button class="btn ghost sm" @click="resumeCollectFromPage(s)">断点续采</button>
                 <button class="btn danger sm" @click="removeCollectSource(s.id)">删除</button>
               </td>
             </tr>
             <tr v-if="!collectSources.length"><td colspan="5" class="muted">尚未添加外部采集源</td></tr>
           </tbody>
         </table>
+
+        <!-- V1.2: MacCMS-Grade Collector Governance Rules & Locoy Push API -->
+        <div class="panel" style="margin-bottom:24px">
+          <h3>采集过滤、广告净化、二次更新与火车头推送配置</h3>
+          <div class="form-grid">
+            <label>过滤词黑名单（逗号分隔，命中则跳过不入库）
+              <input v-model="collectRulesForm.filter_keywords_text" placeholder="如：预告片, 花絮, 伦理, 抢先版" />
+            </label>
+            <label>最低年份过滤（0 为不限制）
+              <input v-model.number="collectRulesForm.min_year" type="number" min="0" />
+            </label>
+            <label>入库随机初始点击量（最小值）
+              <input v-model.number="collectRulesForm.random_hits_min" type="number" min="0" />
+            </label>
+            <label>入库随机初始点击量（最大值）
+              <input v-model.number="collectRulesForm.random_hits_max" type="number" min="0" />
+            </label>
+            <label>新采集影片初始状态
+              <select v-model.number="collectRulesForm.default_status">
+                <option :value="1">直接发布上线</option>
+                <option :value="0">进入草稿箱待审核</option>
+              </select>
+            </label>
+            <label>火车头 (Locoy) / Python 爬虫外部推送密钥 (push_secret)
+              <input v-model="collectRulesForm.push_secret" placeholder="留空则禁用外部推送接口" />
+            </label>
+          </div>
+          <label style="display:block;margin-top:10px">文本广告清洗与替换规则（每行一条：<code>旧词=新词</code>，留空右值即删除）
+            <textarea v-model="collectRulesForm.replace_rules_text" rows="3" placeholder="【某资源站赌博广告】=&#10;旧译名=标准片名" />
+          </label>
+          <div class="checks" style="margin-top:10px">
+            <span>二次采集允许更新：</span>
+            <label><input v-model="collectRulesForm.update_fields" type="checkbox" value="episodes" /> 剧集线路</label>
+            <label><input v-model="collectRulesForm.update_fields" type="checkbox" value="remarks" /> 集数备注</label>
+            <label><input v-model="collectRulesForm.update_fields" type="checkbox" value="downloads" /> 网盘下载</label>
+            <label><input v-model="collectRulesForm.update_fields" type="checkbox" value="poster_url" /> 覆盖海报</label>
+            <label><input v-model="collectRulesForm.update_fields" type="checkbox" value="synopsis" /> 覆盖简介</label>
+            <label><input v-model="collectRulesForm.sync_downloads" type="checkbox" /> 自动解析网盘/磁力下载</label>
+          </div>
+          <p v-if="collectRulesForm.push_secret" class="meta" style="margin-top:8px">
+            火车头推送接口：<code>POST {{ originURL }}/api/v1/public/collect/push?secret={{ collectRulesForm.push_secret }}</code>
+          </p>
+          <button class="btn primary sm" style="margin-top:10px" @click="saveCollectRulesConfig">保存采集治理规则</button>
+        </div>
 
         <h3>最近采集任务日志</h3>
         <table class="table">
@@ -1234,9 +1559,14 @@ onMounted(boot);
             <option value="hosted_hls">hosted_hls (自有切片托管)</option>
             <option value="parser_iframe">parser_iframe (外部解析)</option>
           </select>
-          <input v-model="psForm.primary_parser" placeholder="解析前缀 URL（可选）" />
+          <input v-model="psForm.primary_parser" placeholder="主解析前缀 URL（可选）" />
           <button class="btn primary" type="submit">+ 添加线路</button>
         </form>
+        <div v-if="psForm.source_type === 'parser_iframe'" class="panel" style="margin-bottom:16px">
+          <label>备用解析接口列表（每行一条，播放页可一键切换降级）
+            <textarea v-model="psForm.fallback_parsers_text" rows="2" placeholder="https://parse2.example.com/?url=&#10;https://parse3.example.com/?url=" />
+          </label>
+        </div>
         <table class="table">
           <thead><tr><th>ID</th><th>Code</th><th>名称</th><th>类型</th><th>操作</th></tr></thead>
           <tbody>
@@ -1542,6 +1872,131 @@ onMounted(boot);
         </table>
       </section>
 
+      <!-- V1.2: Movie News / SEO Articles -->
+      <section v-else-if="activeTab === 'articles'">
+        <h1>影视资讯与影评解说（SEO 长尾流量模块 · /news）</h1>
+        <form class="panel" style="margin-bottom:20px" @submit.prevent="addArticle">
+          <div class="form-grid">
+            <label>文章标题 <input v-model="articleForm.title" required placeholder="如：《沙丘3》深度解析与隐藏彩蛋" /></label>
+            <label>URL Slug（留空自动生成） <input v-model="articleForm.slug" placeholder="dune-3-review" /></label>
+            <label>分类 <input v-model="articleForm.category" placeholder="影视资讯 / 深度影评 / 幕后花絮" /></label>
+            <label>作者 <input v-model="articleForm.author" placeholder="编辑部" /></label>
+            <label>封面图 URL <input v-model="articleForm.cover_url" placeholder="https://..." /></label>
+            <label>关联影片 ID（选填） <input v-model.number="articleForm.related_video_id" type="number" min="0" /></label>
+          </div>
+          <label style="display:block;margin-top:10px">摘要 <input v-model="articleForm.summary" placeholder="一句话导语" /></label>
+          <label style="display:block;margin-top:10px">正文 HTML <textarea v-model="articleForm.content_html" rows="5" placeholder="<p>正文内容...</p>" /></label>
+          <button class="btn primary" style="margin-top:12px" type="submit">+ 发布资讯文章</button>
+        </form>
+        <table class="table">
+          <thead><tr><th>ID</th><th>标题</th><th>分类</th><th>阅读</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="a in articles" :key="a.id">
+              <td>#{{ a.id }}</td>
+              <td><a :href="`/news/${a.slug}`" target="_blank"><strong>{{ a.title }}</strong></a></td>
+              <td><code>{{ a.category }}</code></td>
+              <td>{{ a.hits }}</td>
+              <td><button class="btn danger sm" @click="removeArticle(a.id)">删除</button></td>
+            </tr>
+            <tr v-if="!articles.length"><td colspan="5" class="muted">暂无影视资讯</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- V1.2: Playback Error Reports & Guestbook / Movie Requests -->
+      <section v-else-if="activeTab === 'feedback'">
+        <h1>播放报错工单与求片留言板</h1>
+        <h3 style="margin-bottom:10px">播放报错反馈工单</h3>
+        <table class="table" style="margin-bottom:24px">
+          <thead><tr><th>ID</th><th>影片 / 剧集</th><th>线路</th><th>问题原因</th><th>详情</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in videoReports" :key="r.id">
+              <td>#{{ r.id }}</td>
+              <td><strong>{{ r.video_title || ('影片 #' + r.video_id) }}</strong> <small>(EP #{{ r.episode_id }})</small></td>
+              <td><code>{{ r.source_code || '-' }}</code></td>
+              <td><code>{{ r.reason }}</code></td>
+              <td>{{ r.detail || '-' }}</td>
+              <td><span class="pill" :class="r.status === 'resolved' ? 'completed' : 'running'">{{ r.status }}</span></td>
+              <td class="ops">
+                <button v-if="r.status === 'open'" class="btn primary sm" @click="markReport(r.id, 'resolved')">标记已修复</button>
+                <button v-if="r.status === 'open'" class="btn ghost sm" @click="markReport(r.id, 'ignored')">忽略</button>
+              </td>
+            </tr>
+            <tr v-if="!videoReports.length"><td colspan="7" class="muted">暂无播放报错工单</td></tr>
+          </tbody>
+        </table>
+
+        <h3 style="margin-bottom:10px">求片留言板（前台 /gbook）</h3>
+        <table class="table">
+          <thead><tr><th>ID</th><th>昵称 / 类型</th><th>留言内容</th><th>站长回复</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="g in guestbooks" :key="g.id">
+              <td>#{{ g.id }}</td>
+              <td><strong>{{ g.author_name }}</strong><br /><code>{{ g.category === 'request' ? '求片' : '建议' }}</code></td>
+              <td>{{ g.content }}</td>
+              <td><input v-model="gbReplyMap[g.id]" :placeholder="g.admin_reply || '输入回复内容...'" /></td>
+              <td><span class="pill" :class="g.status === 'fulfilled' ? 'completed' : 'running'">{{ g.status }}</span></td>
+              <td class="ops">
+                <button class="btn primary sm" @click="submitGuestbookReply(g, 'fulfilled')">已补片回复</button>
+                <button class="btn danger sm" @click="removeGuestbook(g.id)">删除</button>
+              </td>
+            </tr>
+            <tr v-if="!guestbooks.length"><td colspan="6" class="muted">暂无求片留言</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- V1.2: Friend Links, Anti-Loss Site Popup & Global Service Keys -->
+      <section v-else-if="activeTab === 'operations'">
+        <h1>站长运营中心：防失联弹窗、友情链接与全局密钥</h1>
+
+        <div class="panel" style="margin-bottom:20px">
+          <h3>首页防失联弹窗公告</h3>
+          <div class="form-grid">
+            <label>弹窗标题 <input v-model="sitePopup.title" /></label>
+            <label>按钮文案 <input v-model="sitePopup.button_text" /></label>
+            <label>版本号（修改版本号可让所有访客再次弹出） <input v-model="sitePopup.version" /></label>
+            <label style="flex-direction:row;align-items:center;gap:8px;margin-top:22px"><input v-model="sitePopup.enabled" type="checkbox" style="width:auto" /> 启用全站防失联弹窗</label>
+          </div>
+          <label style="display:block;margin-top:10px">公告内容（支持 HTML，可放永久回家页 / Telegram 群 / 通知）
+            <textarea v-model="sitePopup.content_html" rows="3" />
+          </label>
+          <button class="btn primary sm" style="margin-top:10px" @click="saveSitePopupConfig">保存弹窗公告</button>
+        </div>
+
+        <div class="panel" style="margin-bottom:20px">
+          <h3>SEO 友情链接管理（自动渲染于全站 Footer）</h3>
+          <form class="inline-form" @submit.prevent="addFriendLink">
+            <input v-model="linkForm.name" placeholder="站点名称" required />
+            <input v-model="linkForm.url" placeholder="https://example.com" required />
+            <input v-model.number="linkForm.sort_order" type="number" placeholder="排序" style="max-width:100px" />
+            <button class="btn primary" type="submit">+ 添加友链</button>
+          </form>
+          <table class="table">
+            <thead><tr><th>ID</th><th>名称</th><th>链接地址</th><th>排序</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="fl in friendLinks" :key="fl.id">
+                <td>#{{ fl.id }}</td><td><strong>{{ fl.name }}</strong></td><td class="mono">{{ fl.url }}</td><td>{{ fl.sort_order }}</td>
+                <td><button class="btn danger sm" @click="removeFriendLink(fl.id)">删除</button></td>
+              </tr>
+              <tr v-if="!friendLinks.length"><td colspan="5" class="muted">暂无友情链接</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <h3>全局外部服务密钥（TMDB 刮削 / 易支付 / Stripe Webhook）</h3>
+          <div class="form-grid">
+            <label>TMDB API Key <input v-model="sysSettingsForm.tmdb_api_key" type="password" placeholder="填入后刮削可留空自动读取" /></label>
+            <label>易支付网关地址 <input v-model="sysSettingsForm.epay_api_url" placeholder="https://pay.example.com" /></label>
+            <label>易支付商户 PID <input v-model="sysSettingsForm.epay_pid" /></label>
+            <label>易支付商户密钥 Key <input v-model="sysSettingsForm.epay_key" type="password" /></label>
+            <label>Stripe Webhook Secret <input v-model="sysSettingsForm.stripe_webhook_secret" type="password" placeholder="whsec_..." /></label>
+          </div>
+          <button class="btn primary sm" style="margin-top:12px" @click="saveGlobalServiceKeys">保存密钥配置</button>
+        </div>
+      </section>
+
       <!-- Phase 3: Comments Moderation -->
       <section v-else-if="activeTab === 'comments'">
         <h1>影评与留言审核</h1>
@@ -1675,6 +2130,37 @@ onMounted(boot);
       <div class="actions" style="margin-top:14px">
         <button class="btn ghost" @click="configPlugin = null">取消</button>
         <button class="btn primary" @click="savePluginConfig">保存并热重载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cloud-Disk & Magnet Downloads Editor -->
+  <div v-if="dlModalVideo" class="modal-mask" @click.self="dlModalVideo = null">
+    <div class="modal wide">
+      <h2>网盘 / 磁力资源下载管理 — {{ dlModalVideo.title }}</h2>
+      <div style="margin-bottom:10px">
+        <button class="btn ghost sm" @click="addDownloadRow">+ 新增下载链接</button>
+      </div>
+      <div class="ep-rows">
+        <div v-for="(dl, idx) in editableDownloads" :key="idx" class="ep-row">
+          <select v-model="dl.provider" style="width:110px">
+            <option value="quark">夸克网盘</option>
+            <option value="baidu">百度网盘</option>
+            <option value="aliyun">阿里云盘</option>
+            <option value="magnet">磁力链接</option>
+            <option value="direct">直链下载</option>
+          </select>
+          <input v-model="dl.title" style="width:150px" placeholder="资源名称（如 4K原盘）" />
+          <input v-model="dl.download_url" style="flex:1" placeholder="网盘链接或 magnet:?xt=..." />
+          <input v-model="dl.extract_code" style="width:90px" placeholder="提取码" />
+          <input v-model="dl.file_size" style="width:90px" placeholder="体积如 8.5GB" />
+          <button class="btn danger sm" @click="editableDownloads.splice(idx, 1)">移除</button>
+        </div>
+        <p v-if="!editableDownloads.length" class="muted">暂无网盘或磁力链接，点击上方按钮新增</p>
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn ghost" @click="dlModalVideo = null">关闭</button>
+        <button class="btn primary" @click="saveDownloads">保存下载资源</button>
       </div>
     </div>
   </div>
