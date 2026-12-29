@@ -1,0 +1,14 @@
+-- OpenVOD CMS v1.4.0 MacCMS Admin Craft Upgrade (SQLite 3)
+
+ALTER TABLE categories ADD COLUMN model_type TEXT NOT NULL DEFAULT 'video';
+ALTER TABLE categories ADD COLUMN cover_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN jump_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN tpl_list TEXT NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN tpl_detail TEXT NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN tpl_play TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE member_groups ADD COLUMN points_day INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN points_week INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN points_month INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN points_year INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN category_popedom TEXT NOT NULL DEFAULT '{}';

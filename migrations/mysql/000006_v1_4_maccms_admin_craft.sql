@@ -1,0 +1,14 @@
+-- OpenVOD CMS v1.4.0 MacCMS Admin Craft Upgrade (MySQL 8.0)
+
+ALTER TABLE categories ADD COLUMN model_type VARCHAR(32) NOT NULL DEFAULT 'video';
+ALTER TABLE categories ADD COLUMN cover_url VARCHAR(512) NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN jump_url VARCHAR(512) NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN tpl_list VARCHAR(128) NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN tpl_detail VARCHAR(128) NOT NULL DEFAULT '';
+ALTER TABLE categories ADD COLUMN tpl_play VARCHAR(128) NOT NULL DEFAULT '';
+
+ALTER TABLE member_groups ADD COLUMN points_day INT NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN points_week INT NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN points_month INT NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN points_year INT NOT NULL DEFAULT 0;
+ALTER TABLE member_groups ADD COLUMN category_popedom TEXT;

@@ -60,6 +60,7 @@ services:
       - ../migrations/postgres/000003_v1_1_features.sql:/docker-entrypoint-initdb.d/003_v1_1.sql:ro
       - ../migrations/postgres/000004_v1_2_maccms_parity.sql:/docker-entrypoint-initdb.d/004_v1_2.sql:ro
       - ../migrations/postgres/000005_v1_3_deep_design.sql:/docker-entrypoint-initdb.d/005_v1_3.sql:ro
+      - ../migrations/postgres/000006_v1_4_maccms_admin_craft.sql:/docker-entrypoint-initdb.d/006_v1_4.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U openvod -d openvod"]
       interval: 5s

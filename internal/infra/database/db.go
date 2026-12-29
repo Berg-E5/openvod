@@ -105,15 +105,22 @@ func AutoMigrate(db *gorm.DB) error {
 // EnsureDefaultMemberGroups guarantees the 4 standard MacCMS-grade member tiers exist even on upgraded databases.
 func EnsureDefaultMemberGroups(db *gorm.DB) error {
 	defaults := []domain.MemberGroup{
-		{ID: 1, Code: "guest", Name: "游客", Level: 0, UpgradePoints: 0, ValidDays: 0, CanWatchVIP: false, CanDownload: false, AdFree: false, TryseeSec: 60, DiscountPct: 100, IsEnabled: true},
-		{ID: 2, Code: "member", Name: "普通会员", Level: 1, UpgradePoints: 0, ValidDays: 0, CanWatchVIP: false, CanDownload: true, AdFree: false, TryseeSec: 120, DiscountPct: 100, IsEnabled: true},
-		{ID: 3, Code: "vip_silver", Name: "白银 VIP", Level: 2, UpgradePoints: 300, ValidDays: 30, CanWatchVIP: true, CanDownload: true, AdFree: true, TryseeSec: 0, DiscountPct: 90, IsEnabled: true},
-		{ID: 4, Code: "vip_gold", Name: "黄金至尊 VIP", Level: 3, UpgradePoints: 800, ValidDays: 90, CanWatchVIP: true, CanDownload: true, AdFree: true, TryseeSec: 0, DiscountPct: 75, IsEnabled: true},
+		{ID: 1, Code: "guest", Name: "游客", Level: 0, UpgradePoints: 0, ValidDays: 0, CanWatchVIP: false, CanDownload: false, AdFree: false, TryseeSec: 60, DiscountPct: 100, CategoryPopedom: domain.JSONMap{}, IsEnabled: true},
+		{ID: 2, Code: "member", Name: "普通会员", Level: 1, UpgradePoints: 0, ValidDays: 0, CanWatchVIP: false, CanDownload: true, AdFree: false, TryseeSec: 120, DiscountPct: 100, CategoryPopedom: domain.JSONMap{}, IsEnabled: true},
+		{ID: 3, Code: "vip_silver", Name: "白银 VIP", Level: 2, UpgradePoints: 300, PointsDay: 20, PointsWeek: 90, PointsMonth: 300, PointsYear: 2600, ValidDays: 30, CanWatchVIP: true, CanDownload: true, AdFree: true, TryseeSec: 0, DiscountPct: 90, CategoryPopedom: domain.JSONMap{}, IsEnabled: true},
+		{ID: 4, Code: "vip_gold", Name: "黄金至尊 VIP", Level: 3, UpgradePoints: 800, PointsDay: 40, PointsWeek: 180, PointsMonth: 600, PointsYear: 4800, ValidDays: 90, CanWatchVIP: true, CanDownload: true, AdFree: true, TryseeSec: 0, DiscountPct: 75, CategoryPopedom: domain.JSONMap{}, IsEnabled: true},
 	}
 	for _, g := range defaults {
 		var existing domain.MemberGroup
 		if err := db.Where("code = ?", g.Code).First(&existing).Error; err == gorm.ErrRecordNotFound {
 			_ = db.Create(&g).Error
+		} else if err == nil && g.PointsMonth > 0 && existing.PointsMonth == 0 {
+			_ = db.Model(&existing).Updates(map[string]any{
+				"points_day":   g.PointsDay,
+				"points_week":  g.PointsWeek,
+				"points_month": g.PointsMonth,
+				"points_year":  g.PointsYear,
+			}).Error
 		}
 	}
 	return nil

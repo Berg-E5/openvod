@@ -76,9 +76,15 @@ func (m *JSONMap) Scan(value any) error {
 type Category struct {
 	ID             int64     `gorm:"primaryKey;autoIncrement" json:"id"`
 	ParentID       int64     `gorm:"not null;default:0;index:idx_categories_parent_sort" json:"parent_id"`
+	ModelType      string    `gorm:"column:model_type;size:32;not null;default:'video';index" json:"model_type"` // video | article | actor
 	Name           string    `gorm:"size:64;not null" json:"name"`
 	Slug           string    `gorm:"size:64;not null;uniqueIndex" json:"slug"`
 	Icon           string    `gorm:"size:128;not null;default:''" json:"icon"`
+	CoverURL       string    `gorm:"column:cover_url;size:512;not null;default:''" json:"cover_url"`
+	JumpURL        string    `gorm:"column:jump_url;size:512;not null;default:''" json:"jump_url"`
+	TplList        string    `gorm:"column:tpl_list;size:128;not null;default:''" json:"tpl_list"`
+	TplDetail      string    `gorm:"column:tpl_detail;size:128;not null;default:''" json:"tpl_detail"`
+	TplPlay        string    `gorm:"column:tpl_play;size:128;not null;default:''" json:"tpl_play"`
 	SortOrder      int       `gorm:"not null;default:0;index:idx_categories_parent_sort" json:"sort_order"`
 	IsVisible      bool      `gorm:"not null;default:true" json:"is_visible"`
 	FilterSchema   JSONMap   `gorm:"type:text;not null" json:"filter_schema"`
@@ -607,19 +613,24 @@ type FriendLink struct {
 // --- V1.3 Deep Feature Design Models (Member Groups, Point Ledger, Actor Profiles) ---
 
 type MemberGroup struct {
-	ID            int64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	Code          string    `gorm:"column:code;size:32;not null;uniqueIndex" json:"code"` // guest | member | vip_silver | vip_gold
-	Name          string    `gorm:"column:name;size:64;not null" json:"name"`
-	Level         int       `gorm:"column:level;not null;default:0" json:"level"`
-	UpgradePoints int       `gorm:"column:upgrade_points;not null;default:0" json:"upgrade_points"` // points needed to self-upgrade
-	ValidDays     int       `gorm:"column:valid_days;not null;default:30" json:"valid_days"`
-	CanWatchVIP   bool      `gorm:"column:can_watch_vip;not null;default:false" json:"can_watch_vip"`
-	CanDownload   bool      `gorm:"column:can_download;not null;default:true" json:"can_download"`
-	AdFree        bool      `gorm:"column:ad_free;not null;default:false" json:"ad_free"`
-	TryseeSec     int       `gorm:"column:trysee_sec;not null;default:60" json:"trysee_sec"`
-	DiscountPct   int       `gorm:"column:discount_pct;not null;default:100" json:"discount_pct"` // 100=full price, 80=20% off TVOD
-	IsEnabled     bool      `gorm:"column:is_enabled;not null;default:true" json:"is_enabled"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID              int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Code            string    `gorm:"column:code;size:32;not null;uniqueIndex" json:"code"` // guest | member | vip_silver | vip_gold
+	Name            string    `gorm:"column:name;size:64;not null" json:"name"`
+	Level           int       `gorm:"column:level;not null;default:0" json:"level"`
+	UpgradePoints   int       `gorm:"column:upgrade_points;not null;default:0" json:"upgrade_points"` // default monthly points
+	PointsDay       int       `gorm:"column:points_day;not null;default:0" json:"points_day"`
+	PointsWeek      int       `gorm:"column:points_week;not null;default:0" json:"points_week"`
+	PointsMonth     int       `gorm:"column:points_month;not null;default:0" json:"points_month"`
+	PointsYear      int       `gorm:"column:points_year;not null;default:0" json:"points_year"`
+	ValidDays       int       `gorm:"column:valid_days;not null;default:30" json:"valid_days"`
+	CanWatchVIP     bool      `gorm:"column:can_watch_vip;not null;default:false" json:"can_watch_vip"`
+	CanDownload     bool      `gorm:"column:can_download;not null;default:true" json:"can_download"`
+	AdFree          bool      `gorm:"column:ad_free;not null;default:false" json:"ad_free"`
+	TryseeSec       int       `gorm:"column:trysee_sec;not null;default:60" json:"trysee_sec"`
+	DiscountPct     int       `gorm:"column:discount_pct;not null;default:100" json:"discount_pct"` // 100=full price, 80=20% off TVOD
+	CategoryPopedom JSONMap   `gorm:"column:category_popedom;type:text" json:"category_popedom"`
+	IsEnabled       bool      `gorm:"column:is_enabled;not null;default:true" json:"is_enabled"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 type PointLog struct {
