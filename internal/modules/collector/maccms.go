@@ -51,6 +51,8 @@ type MacCMSItem struct {
 	VodDoubanID int64  `json:"vod_douban_id"`
 	VodPlayFrom string `json:"vod_play_from"`
 	VodPlayURL  string `json:"vod_play_url"`
+	VodDownFrom string `json:"vod_down_from"`
+	VodDownURL  string `json:"vod_down_url"`
 }
 
 type ParsedEpisode struct {
@@ -191,10 +193,22 @@ func (s *Service) FetchPage(ctx context.Context, apiURL string, page int, hours 
 	return &parsed, nil
 }
 
-// UpsertItem merges a collected item into normalized videos/play_sources/video_episodes while respecting locked_fields.
+// UpsertItem merges a collected item using default collection rules (backward-compatible).
 func (s *Service) UpsertItem(ctx context.Context, localCategoryID int64, item MacCMSItem) (created bool, err error) {
-	normTitle := NormalizeTitle(item.VodName)
+	created, _, err = s.UpsertItemWithRules(ctx, localCategoryID, item, DefaultCollectRules())
+	return created, err
+}
+
+// UpsertItemWithRules applies MacCMS-grade filter keywords, field replacements, secondary update rules,
+// random initial hits, and normalized download links while strictly respecting locked_fields.
+func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64, item MacCMSItem, rules CollectRules) (created bool, skipped bool, err error) {
 	year, _ := strconv.Atoi(strings.TrimSpace(item.VodYear))
+	if shouldSkip, _ := rules.ShouldSkip(item, year); shouldSkip {
+		return false, true, nil
+	}
+	rules.ApplyReplacements(&item)
+
+	normTitle := NormalizeTitle(item.VodName)
 	rating, _ := strconv.ParseFloat(strings.TrimSpace(item.VodScore), 64)
 	doubanID := ""
 	if item.VodDoubanID > 0 {
@@ -220,6 +234,10 @@ func (s *Service) UpsertItem(ctx context.Context, localCategoryID int64, item Ma
 		if len(slug) > 150 {
 			slug = slug[:150]
 		}
+		initialStatus := rules.DefaultStatus
+		if initialStatus != domain.VideoStatusDraft && initialStatus != domain.VideoStatusPublished {
+			initialStatus = domain.VideoStatusPublished
+		}
 		video = domain.Video{
 			CategoryID:      localCategoryID,
 			Slug:            slug,
@@ -236,79 +254,101 @@ func (s *Service) UpsertItem(ctx context.Context, localCategoryID int64, item Ma
 			Genres:          splitCSV(item.VodClass),
 			Remarks:         strings.TrimSpace(item.VodRemarks),
 			Rating:          rating,
+			HitsTotal:       rules.RandomInitialHits(),
 			DoubanID:        doubanID,
-			Status:          domain.VideoStatusPublished,
+			Status:          initialStatus,
 			PublishedAt:     now,
 		}
 		if err = s.db.WithContext(ctx).Create(&video).Error; err != nil {
-			return false, err
+			return false, false, err
 		}
 	} else if findErr != nil {
-		return false, findErr
+		return false, false, findErr
 	} else {
-		// Update unlocked fields only
+		// Update unlocked fields allowed by secondary update policy
 		updates := map[string]any{"updated_at": now}
-		if !video.IsFieldLocked("remarks") && item.VodRemarks != "" {
+		if rules.AllowsUpdate("remarks") && !video.IsFieldLocked("remarks") && item.VodRemarks != "" {
 			updates["remarks"] = strings.TrimSpace(item.VodRemarks)
 		}
-		if !video.IsFieldLocked("poster_url") && item.VodPic != "" && video.PosterURL == "" {
-			updates["poster_url"] = strings.TrimSpace(item.VodPic)
+		if rules.AllowsUpdate("poster_url") && !video.IsFieldLocked("poster_url") && posterURL != "" {
+			updates["poster_url"] = posterURL
+		} else if !video.IsFieldLocked("poster_url") && posterURL != "" && video.PosterURL == "" {
+			updates["poster_url"] = posterURL
 		}
-		if !video.IsFieldLocked("synopsis") && item.VodContent != "" && video.Synopsis == "" {
+		if rules.AllowsUpdate("synopsis") && !video.IsFieldLocked("synopsis") && item.VodContent != "" {
+			updates["synopsis"] = strings.TrimSpace(item.VodContent)
+		} else if !video.IsFieldLocked("synopsis") && item.VodContent != "" && video.Synopsis == "" {
 			updates["synopsis"] = strings.TrimSpace(item.VodContent)
 		}
 		if err = s.db.WithContext(ctx).Model(&video).Updates(updates).Error; err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 
-	lines := ParseMacCMSPlaylist(item.VodPlayFrom, item.VodPlayURL)
-	for _, line := range lines {
-		var src domain.PlaySource
-		if err := s.db.WithContext(ctx).Where("code = ?", line.SourceCode).First(&src).Error; err == gorm.ErrRecordNotFound {
-			src = domain.PlaySource{
-				Code:         line.SourceCode,
-				Name:         line.SourceCode,
-				SourceType:   domain.SourceTypeExternalM3U8,
-				ParserConfig: domain.JSONMap{"mode": "direct_hls"},
-				IsEnabled:    true,
+	if created || rules.AllowsUpdate("episodes") {
+		lines := ParseMacCMSPlaylist(item.VodPlayFrom, item.VodPlayURL)
+		for _, line := range lines {
+			var src domain.PlaySource
+			if err := s.db.WithContext(ctx).Where("code = ?", line.SourceCode).First(&src).Error; err == gorm.ErrRecordNotFound {
+				src = domain.PlaySource{
+					Code:         line.SourceCode,
+					Name:         line.SourceCode,
+					SourceType:   domain.SourceTypeExternalM3U8,
+					ParserConfig: domain.JSONMap{"mode": "direct_hls"},
+					IsEnabled:    true,
+				}
+				if err := s.db.WithContext(ctx).Create(&src).Error; err != nil {
+					return created, false, err
+				}
+			} else if err != nil {
+				return created, false, err
 			}
-			if err := s.db.WithContext(ctx).Create(&src).Error; err != nil {
-				return created, err
-			}
-		} else if err != nil {
-			return created, err
-		}
 
-		for _, ep := range line.Episodes {
-			var existing domain.VideoEpisode
-			epErr := s.db.WithContext(ctx).
-				Where("video_id = ? AND source_id = ? AND episode_no = ?", video.ID, src.ID, ep.EpisodeNo).
-				First(&existing).Error
-			if epErr == gorm.ErrRecordNotFound {
-				record := domain.VideoEpisode{
-					VideoID:   video.ID,
-					SourceID:  src.ID,
-					EpisodeNo: ep.EpisodeNo,
-					Title:     ep.Title,
-					PlayURL:   ep.URL,
-					SortOrder: ep.EpisodeNo,
-					RawHash:   ep.RawHash,
+			for _, ep := range line.Episodes {
+				var existing domain.VideoEpisode
+				epErr := s.db.WithContext(ctx).
+					Where("video_id = ? AND source_id = ? AND episode_no = ?", video.ID, src.ID, ep.EpisodeNo).
+					First(&existing).Error
+				if epErr == gorm.ErrRecordNotFound {
+					record := domain.VideoEpisode{
+						VideoID:   video.ID,
+						SourceID:  src.ID,
+						EpisodeNo: ep.EpisodeNo,
+						Title:     ep.Title,
+						PlayURL:   ep.URL,
+						SortOrder: ep.EpisodeNo,
+						RawHash:   ep.RawHash,
+					}
+					if err := s.db.WithContext(ctx).Create(&record).Error; err != nil {
+						return created, false, err
+					}
+				} else if epErr == nil && existing.RawHash != ep.RawHash {
+					_ = s.db.WithContext(ctx).Model(&existing).Updates(map[string]any{
+						"title":    ep.Title,
+						"play_url": ep.URL,
+						"raw_hash": ep.RawHash,
+					}).Error
 				}
-				if err := s.db.WithContext(ctx).Create(&record).Error; err != nil {
-					return created, err
-				}
-			} else if epErr == nil && existing.RawHash != ep.RawHash {
-				_ = s.db.WithContext(ctx).Model(&existing).Updates(map[string]any{
-					"title":    ep.Title,
-					"play_url": ep.URL,
-					"raw_hash": ep.RawHash,
-				}).Error
 			}
 		}
 	}
 
-	return created, nil
+	if rules.SyncDownloads && (created || rules.AllowsUpdate("downloads")) && strings.TrimSpace(item.VodDownURL) != "" {
+		dls := ParseMacCMSDownloads(item.VodDownFrom, item.VodDownURL)
+		if len(dls) > 0 {
+			for i := range dls {
+				dls[i].VideoID = video.ID
+				var exist domain.VideoDownload
+				if err := s.db.WithContext(ctx).
+					Where("video_id = ? AND download_url = ?", video.ID, dls[i].DownloadURL).
+					First(&exist).Error; err == gorm.ErrRecordNotFound {
+					_ = s.db.WithContext(ctx).Create(&dls[i]).Error
+				}
+			}
+		}
+	}
+
+	return created, false, nil
 }
 
 func splitCSV(raw string) domain.StringSlice {

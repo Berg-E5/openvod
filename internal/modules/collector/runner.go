@@ -160,8 +160,16 @@ func (r *Runner) ListLogs(ctx context.Context, sourceID int64, limit int) ([]dom
 	return logs, err
 }
 
-// StartAsync launches a background collection job and immediately returns the created CollectLog record.
+// StartAsync launches a background collection job starting from page 1.
 func (r *Runner) StartAsync(ctx context.Context, sourceID int64, hoursWindow int, triggerType string) (*domain.CollectLog, error) {
+	return r.StartAsyncWithPage(ctx, sourceID, hoursWindow, 1, triggerType)
+}
+
+// StartAsyncWithPage launches a background collection job with optional checkpoint resume (startPage >= 1).
+func (r *Runner) StartAsyncWithPage(ctx context.Context, sourceID int64, hoursWindow, startPage int, triggerType string) (*domain.CollectLog, error) {
+	if startPage <= 0 {
+		startPage = 1
+	}
 	var src domain.CollectSource
 	if err := r.db.WithContext(ctx).First(&src, sourceID).Error; err != nil {
 		return nil, fmt.Errorf("collect source not found: %w", err)
@@ -174,6 +182,7 @@ func (r *Runner) StartAsync(ctx context.Context, sourceID int64, hoursWindow int
 		CollectSourceID: src.ID,
 		TriggerType:     triggerType,
 		HoursWindow:     hoursWindow,
+		CurrentPage:     startPage - 1,
 		Status:          "running",
 		StartedAt:       time.Now(),
 	}
@@ -186,7 +195,7 @@ func (r *Runner) StartAsync(ctx context.Context, sourceID int64, hoursWindow int
 	r.activeJobs[logRec.ID] = cancel
 	r.mu.Unlock()
 
-	go r.executeJob(jobCtx, src, logRec.ID, hoursWindow)
+	go r.executeJob(jobCtx, src, logRec.ID, hoursWindow, startPage)
 	return &logRec, nil
 }
 
@@ -217,19 +226,23 @@ func (r *Runner) RunSync(ctx context.Context, sourceID int64, hoursWindow int) (
 	if err := r.db.WithContext(ctx).Create(&logRec).Error; err != nil {
 		return nil, err
 	}
-	r.executeJob(ctx, src, logRec.ID, hoursWindow)
+	r.executeJob(ctx, src, logRec.ID, hoursWindow, 1)
 	var finalLog domain.CollectLog
 	_ = r.db.WithContext(ctx).First(&finalLog, logRec.ID).Error
 	return &finalLog, nil
 }
 
-func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID int64, hoursWindow int) {
+func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID int64, hoursWindow, startPage int) {
 	defer func() {
 		r.mu.Lock()
 		delete(r.activeJobs, logID)
 		r.mu.Unlock()
 	}()
 
+	if startPage <= 0 {
+		startPage = 1
+	}
+	rules := r.svc.LoadGlobalRules(ctx)
 	mappings, _ := r.GetMappings(ctx, src.ID)
 	catMap := make(map[string]int64, len(mappings))
 	for _, m := range mappings {
@@ -247,13 +260,13 @@ func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID
 	var errSummary string
 	finalStatus := "completed"
 
-	for page := 1; ; page++ {
+	for page := startPage; ; page++ {
 		if ctx.Err() != nil {
 			finalStatus = "cancelled"
 			errSummary = "job cancelled by user"
 			break
 		}
-		if page > 1 {
+		if page > startPage {
 			select {
 			case <-ctx.Done():
 				finalStatus = "cancelled"
@@ -313,10 +326,14 @@ func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID
 				}
 			}
 
-			created, err := r.svc.UpsertItem(ctx, localCatID, item)
+			created, skipped, err := r.svc.UpsertItemWithRules(ctx, localCatID, item, rules)
 			if err != nil {
 				failedCnt++
 				r.logger.Warn("collector upsert failed", "source", src.Name, "title", item.VodName, "err", err)
+				continue
+			}
+			if skipped {
+				skippedCnt++
 				continue
 			}
 			if created {
@@ -361,7 +378,12 @@ func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID
 	}).Error
 
 	if finalStatus == "completed" {
-		_ = r.db.Model(&domain.CollectSource{}).Where("id = ?", src.ID).Update("last_synced_at", now).Error
+		_ = r.db.Model(&domain.CollectSource{}).Where("id = ?", src.ID).Updates(map[string]any{
+			"last_synced_at": now,
+			"last_cursor":    "",
+		}).Error
+	} else if currentPage > 0 {
+		_ = r.db.Model(&domain.CollectSource{}).Where("id = ?", src.ID).Update("last_cursor", strconv.Itoa(currentPage)).Error
 	}
 }
 
