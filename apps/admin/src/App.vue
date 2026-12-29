@@ -14,20 +14,27 @@ import {
   type CommentItem,
   type DashboardStats,
   type EpisodeItem,
+  type HealthLogItem,
+  type HealthReport,
   type MediaAssetItem,
+  type MigrationReport,
+  type OrderItem,
   type PlayLineGroup,
   type PlaySourceItem,
   type PluginState,
   type RedeemCardItem,
   type RemoteCategory,
+  type SearchKeywordItem,
   type SetupStatus,
+  type StoreAppItem,
   type ThemeManifest,
+  type TopicItem,
   type TOTPSetupInfo,
   type TranscodeJobItem,
   type VideoItem,
 } from './api/client';
 
-type TabKey = 'dashboard' | 'videos' | 'media' | 'categories' | 'collector' | 'sources' | 'cards' | 'ads' | 'themes' | 'plugins' | 'comments' | 'security';
+type TabKey = 'dashboard' | 'videos' | 'media' | 'categories' | 'topics' | 'collector' | 'sources' | 'store' | 'orders' | 'cards' | 'ads' | 'insights' | 'themes' | 'plugins' | 'comments' | 'security';
 
 const setupStatus = ref<SetupStatus>({ installed: true, site_name: 'OpenVOD', admin_path: '/panel-openvod', db_driver: 'sqlite' });
 const currentUser = ref<AdminUser | null>(null);
@@ -77,6 +84,28 @@ const cardGenForm = reactive({ card_type: 'vip_days', value: 30, count: 10, pref
 const sseConnected = ref(false);
 let sseAbort: AbortController | null = null;
 
+// V1.1 state: Plugin Store, MacCMS Migrator, TMDB Scraper, Topics, Orders, Dead-Link Health & Searches
+const storeApps = ref<StoreAppItem[]>([]);
+const topics = ref<TopicItem[]>([]);
+const orders = ref<OrderItem[]>([]);
+const healthLogs = ref<HealthLogItem[]>([]);
+const lastHealthReport = ref<HealthReport | null>(null);
+const hotSearches = ref<SearchKeywordItem[]>([]);
+const missingSearches = ref<SearchKeywordItem[]>([]);
+const tmdbApiKey = ref('');
+const topicForm = reactive({ title: '', slug: '', sub_title: '', cover_url: '', description: '', video_ids_csv: '' });
+const showMigratorModal = ref(false);
+const migratorForm = reactive({
+  mysql_dsn: '',
+  table_prefix: 'mac_',
+  snapshot_json: '',
+  dry_run: true,
+  migrate_users: false,
+  limit: 0,
+});
+const migratorResult = ref<MigrationReport | null>(null);
+const originURL = typeof window !== 'undefined' ? window.location.origin : '';
+
 // Upload state (Phase 2)
 const uploadOpts = reactive({
   preset: 'auto_remux',
@@ -99,6 +128,8 @@ const videoForm = reactive({
   region: '中国大陆',
   remarks: 'HD',
   rating: 8.5,
+  schedule_weekday: 0,
+  tvod_price_cents: 0,
   synopsis: '',
   status: 1,
   is_featured: false,
@@ -237,7 +268,7 @@ async function connectTranscodeSSE() {
 
 async function refreshAll() {
   try {
-    const [d, c, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud] = await Promise.all([
+    const [d, c, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa] = await Promise.all([
       adminApi.getDashboard(),
       adminApi.listCategories(),
       adminApi.listVideos(videoSearch.value),
@@ -252,6 +283,11 @@ async function refreshAll() {
       adminApi.listCards(),
       adminApi.listAds(),
       adminApi.listAuditLogs(),
+      adminApi.listStorePlugins(),
+      adminApi.listTopics(),
+      adminApi.listOrders(),
+      adminApi.listHealthLogs(),
+      adminApi.getSearchAnalytics(),
     ]);
     stats.value = d;
     categories.value = c.items ?? [];
@@ -270,9 +306,138 @@ async function refreshAll() {
     cards.value = cd.items ?? [];
     adSlots.value = ads.items ?? [];
     auditLogs.value = aud.items ?? [];
+    storeApps.value = st.items ?? [];
+    topics.value = tp.items ?? [];
+    orders.value = ord.items ?? [];
+    healthLogs.value = hl.items ?? [];
+    hotSearches.value = sa.hot ?? [];
+    missingSearches.value = sa.missing ?? [];
   } catch (err) {
     fail(err);
   }
+}
+
+// --- V1.1 Actions: Plugin Store, MacCMS Migrator, TMDB Scrape, Topics, Orders, Health Probe ---
+async function installFromStore(app: StoreAppItem) {
+  try {
+    await adminApi.installStorePlugin(app.id);
+    flash(`插件「${app.name}」安装并激活成功！`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function uninstallPluginById(id: string) {
+  if (!confirm(`确认卸载插件 ${id}？`)) return;
+  try {
+    await adminApi.uninstallPlugin(id);
+    flash(`插件 ${id} 已卸载`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function runMacCMSMigration() {
+  try {
+    migratorResult.value = null;
+    const res = await adminApi.callPluginAdmin<MigrationReport>('maccms-v10-migrator', '/run', { ...migratorForm });
+    migratorResult.value = res;
+    flash(res.dry_run ? 'MacCMS 演练预览完成（未写入库）' : `迁移完成：新增 ${res.videos_created} 部影片 / ${res.episodes_imported} 条剧集`);
+    if (!res.dry_run) await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function scrapeVideoFromTMDB() {
+  if (!videoForm.id) {
+    fail('请先保存影片后再执行 TMDB 一键刮削');
+    return;
+  }
+  try {
+    const updated = await adminApi.scrapeTMDB(videoForm.id, {
+      api_key: tmdbApiKey.value,
+      query: videoForm.title,
+      lock_all: true,
+    });
+    Object.assign(videoForm, {
+      poster_url: updated.poster_url,
+      release_year: updated.release_year,
+      rating: updated.rating,
+      synopsis: updated.synopsis,
+    });
+    flash(`TMDB 刮削成功 (${updated.tmdb_id})，高清海报与简介已自动锁定防覆盖！`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function addTopic() {
+  try {
+    const created = await adminApi.createTopic({
+      title: topicForm.title,
+      slug: topicForm.slug,
+      sub_title: topicForm.sub_title,
+      cover_url: topicForm.cover_url,
+      description: topicForm.description,
+      is_visible: true,
+    });
+    const ids = topicForm.video_ids_csv
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => n > 0);
+    if (ids.length) {
+      await adminApi.setTopicVideos(created.id, ids);
+    }
+    topicForm.title = '';
+    topicForm.slug = '';
+    topicForm.sub_title = '';
+    topicForm.cover_url = '';
+    topicForm.description = '';
+    topicForm.video_ids_csv = '';
+    flash('专题影单已创建');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function removeTopic(id: number) {
+  try {
+    await adminApi.deleteTopic(id);
+    flash('专题已删除');
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function runHealthCheckNow() {
+  try {
+    lastHealthReport.value = await adminApi.runHealthProbe(40);
+    flash(`死链巡检完成：检测 ${lastHealthReport.value.checked_total} 条，存活 ${lastHealthReport.value.alive_total}，失效 ${lastHealthReport.value.dead_total}`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function confirmOrderPaid(orderNo: string) {
+  try {
+    await adminApi.markOrderPaid(orderNo);
+    flash(`订单 ${orderNo} 已手动确认收款并发放权益`);
+    await refreshAll();
+  } catch (err) {
+    fail(err);
+  }
+}
+
+function copyText(text: string) {
+  navigator.clipboard?.writeText(text);
+  flash(`已复制到剪贴板：${text}`);
 }
 
 async function generateCards() {
@@ -466,6 +631,8 @@ function openCreateVideo() {
     region: '中国大陆',
     remarks: 'HD',
     rating: 8.0,
+    schedule_weekday: 0,
+    tvod_price_cents: 0,
     synopsis: '',
     status: 1,
     is_featured: false,
@@ -485,6 +652,8 @@ function openEditVideo(v: VideoItem) {
     region: v.region,
     remarks: v.remarks,
     rating: v.rating,
+    schedule_weekday: v.schedule_weekday ?? 0,
+    tvod_price_cents: v.tvod_price_cents ?? 0,
     synopsis: v.synopsis,
     status: v.status,
     is_featured: v.is_featured,
@@ -825,16 +994,20 @@ onMounted(boot);
   <!-- 3. Main Admin Console -->
   <div v-else class="layout">
     <aside class="sidebar">
-      <div class="logo">OpenVOD <span>CMS v1.0</span></div>
+      <div class="logo">OpenVOD <span>CMS v1.1</span></div>
       <nav class="menu">
         <button :class="{ active: activeTab === 'dashboard' }" @click="activeTab = 'dashboard'">概览看板</button>
         <button :class="{ active: activeTab === 'videos' }" @click="activeTab = 'videos'">影片与剧集</button>
         <button :class="{ active: activeTab === 'media' }" @click="activeTab = 'media'">自有片源与转码</button>
         <button :class="{ active: activeTab === 'categories' }" @click="activeTab = 'categories'">分类管理</button>
+        <button :class="{ active: activeTab === 'topics' }" @click="activeTab = 'topics'">专题影单</button>
         <button :class="{ active: activeTab === 'collector' }" @click="activeTab = 'collector'">MacCMS 采集</button>
         <button :class="{ active: activeTab === 'sources' }" @click="activeTab = 'sources'">播放线路</button>
+        <button :class="{ active: activeTab === 'store' }" @click="activeTab = 'store'">应用商店</button>
+        <button :class="{ active: activeTab === 'orders' }" @click="activeTab = 'orders'">订单与财务</button>
         <button :class="{ active: activeTab === 'cards' }" @click="activeTab = 'cards'">VIP 卡密</button>
         <button :class="{ active: activeTab === 'ads' }" @click="activeTab = 'ads'">广告位管理</button>
+        <button :class="{ active: activeTab === 'insights' }" @click="activeTab = 'insights'">巡检与缺片</button>
         <button :class="{ active: activeTab === 'themes' }" @click="activeTab = 'themes'">主题与热切换</button>
         <button :class="{ active: activeTab === 'plugins' }" @click="activeTab = 'plugins'">Goja 插件沙箱</button>
         <button :class="{ active: activeTab === 'comments' }" @click="activeTab = 'comments'">影评与留言</button>
@@ -1129,6 +1302,7 @@ onMounted(boot);
               <td class="ops">
                 <button class="btn ghost sm" @click="togglePlugin(p)">{{ p.is_enabled ? '停用' : '启用' }}</button>
                 <button class="btn primary sm" @click="openPluginConfig(p)">配置</button>
+                <button class="btn danger sm" @click="uninstallPluginById(p.manifest.id)">卸载</button>
               </td>
             </tr>
             <tr v-if="!pluginStates.length"><td colspan="6" class="muted">plugins/ 目录暂无插件</td></tr>
@@ -1221,6 +1395,153 @@ onMounted(boot);
         </table>
       </section>
 
+      <!-- V1.1: Official Plugin App Store -->
+      <section v-else-if="activeTab === 'store'">
+        <div class="head-bar">
+          <h1>官方插件应用商店 (Plugin Marketplace)</h1>
+          <button class="btn ghost" @click="refreshAll">刷新商店目录</button>
+        </div>
+        <div class="stat-grid" style="grid-template-columns: repeat(auto-fill, minmax(340px, 1fr))">
+          <div v-for="app in storeApps" :key="app.id" class="panel" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <strong style="font-size:16px">{{ app.name }}</strong>
+                <span class="pill" :class="app.installed ? 'completed' : 'running'">{{ app.installed ? '已安装' : '官方插件' }} v{{ app.version }}</span>
+              </div>
+              <p class="muted" style="text-align:left;line-height:1.5;margin:6px 0">{{ app.description }}</p>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                <code v-for="tag in app.tags" :key="tag">{{ tag }}</code>
+              </div>
+              <div v-if="app.installed && app.id === 'tvbox-source'" style="margin-top:10px;padding:8px 10px;background:#0d0e22;border-radius:8px;font-size:12px">
+                TVBox / 影视仓订阅地址：<br />
+                <code>{{ originURL }}/ext/tvbox-source/vod</code>
+                <button class="btn ghost sm" style="margin-left:8px" @click="copyText(originURL + '/ext/tvbox-source/vod')">复制</button>
+              </div>
+            </div>
+            <div class="ops">
+              <button v-if="!app.installed" class="btn primary sm" @click="installFromStore(app)">一键安装并启用</button>
+              <template v-else>
+                <button v-if="app.id === 'maccms-v10-migrator'" class="btn primary sm" @click="showMigratorModal = true">打开迁移向导</button>
+                <button class="btn ghost sm" @click="activeTab = 'plugins'">前往配置</button>
+                <button class="btn danger sm" @click="uninstallPluginById(app.id)">卸载插件</button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- V1.1: Editorial Topics / Collections -->
+      <section v-else-if="activeTab === 'topics'">
+        <h1>专题影单管理（前台 /topics）</h1>
+        <form class="panel" style="margin-bottom:20px" @submit.prevent="addTopic">
+          <div class="form-grid">
+            <label>专题标题 <input v-model="topicForm.title" required placeholder="如：豆瓣高分硬核科幻 Top10" /></label>
+            <label>Slug <input v-model="topicForm.slug" placeholder="如：scifi-top10" /></label>
+            <label>副标题 <input v-model="topicForm.sub_title" placeholder="一句话推荐语" /></label>
+            <label>封面图 URL <input v-model="topicForm.cover_url" placeholder="https://..." /></label>
+            <label>关联影片 ID（逗号分隔） <input v-model="topicForm.video_ids_csv" placeholder="如：1,2,3" /></label>
+            <label>简介 <input v-model="topicForm.description" placeholder="专题详情介绍" /></label>
+          </div>
+          <button class="btn primary" style="margin-top:12px" type="submit">+ 创建专题影单</button>
+        </form>
+        <table class="table">
+          <thead><tr><th>ID</th><th>标题</th><th>Slug</th><th>关联影片数</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="t in topics" :key="t.id">
+              <td>#{{ t.id }}</td>
+              <td><strong>{{ t.title }}</strong><br /><small class="muted">{{ t.sub_title }}</small></td>
+              <td><a :href="`/topic/${t.slug}`" target="_blank"><code>/topic/{{ t.slug }}</code></a></td>
+              <td>{{ t.video_count }} 部</td>
+              <td><button class="btn danger sm" @click="removeTopic(t.id)">删除</button></td>
+            </tr>
+            <tr v-if="!topics.length"><td colspan="5" class="muted">尚未创建专题影单</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- V1.1: Online Orders & TVOD Finance -->
+      <section v-else-if="activeTab === 'orders'">
+        <div class="head-bar">
+          <h1>在线支付订单与单部点播 (TVOD) 财务</h1>
+          <button class="btn ghost" @click="refreshAll">刷新订单</button>
+        </div>
+        <table class="table">
+          <thead><tr><th>单号</th><th>用户ID</th><th>商品</th><th>金额</th><th>渠道</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="o in orders" :key="o.id">
+              <td><code>{{ o.order_no }}</code></td>
+              <td>#{{ o.user_id }}</td>
+              <td>{{ o.product_name }}</td>
+              <td><strong>¥{{ (o.amount_cents / 100).toFixed(2) }}</strong></td>
+              <td><code>{{ o.gateway }}</code></td>
+              <td><span class="pill" :class="o.status === 'paid' ? 'completed' : 'running'">{{ o.status === 'paid' ? '已支付' : '待支付' }}</span></td>
+              <td>{{ new Date(o.created_at).toLocaleString() }}</td>
+              <td>
+                <button v-if="o.status === 'pending'" class="btn primary sm" @click="confirmOrderPaid(o.order_no)">手动确认到账</button>
+              </td>
+            </tr>
+            <tr v-if="!orders.length"><td colspan="8" class="muted">暂无在线订单</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- V1.1: Dead-Link Health Probe & Hot/Missing Searches -->
+      <section v-else-if="activeTab === 'insights'">
+        <div class="head-bar">
+          <h1>片源死链巡检与搜索缺片洞察</h1>
+          <button class="btn primary" @click="runHealthCheckNow">立即并发检测外部片源</button>
+        </div>
+
+        <div v-if="lastHealthReport" class="stat-grid" style="margin-bottom:18px">
+          <div class="stat-card"><span>本次检测数</span><strong>{{ lastHealthReport.checked_total }}</strong></div>
+          <div class="stat-card"><span>存活可用</span><strong>{{ lastHealthReport.alive_total }}</strong></div>
+          <div class="stat-card"><span>失效死链</span><strong style="color:#fb7185">{{ lastHealthReport.dead_total }}</strong></div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:24px">
+          <div class="panel">
+            <h3>全站热搜榜</h3>
+            <table class="table">
+              <thead><tr><th>关键词</th><th>次数</th><th>命中影片</th></tr></thead>
+              <tbody>
+                <tr v-for="s in hotSearches" :key="s.id">
+                  <td><strong>{{ s.keyword }}</strong></td><td>{{ s.hit_count }}</td><td>{{ s.last_results }}</td>
+                </tr>
+                <tr v-if="!hotSearches.length"><td colspan="3" class="muted">暂无搜索统计</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="panel">
+            <h3>求片 / 缺片告警榜（0 结果搜索）</h3>
+            <table class="table">
+              <thead><tr><th>用户急需片名</th><th>搜索次数</th><th>最后搜索</th></tr></thead>
+              <tbody>
+                <tr v-for="m in missingSearches" :key="m.id">
+                  <td><strong style="color:#fbbf24">{{ m.keyword }}</strong></td><td>{{ m.hit_count }}</td><td>{{ new Date(m.last_searched_at).toLocaleString() }}</td>
+                </tr>
+                <tr v-if="!missingSearches.length"><td colspan="3" class="muted">当前无 0 结果缺片记录</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <h3>最近片源巡检记录</h3>
+        <table class="table">
+          <thead><tr><th>剧集ID</th><th>线路</th><th>状态</th><th>HTTP / 耗时</th><th>播放地址</th><th>错误信息</th></tr></thead>
+          <tbody>
+            <tr v-for="h in healthLogs" :key="h.id">
+              <td>#{{ h.episode_id }}</td>
+              <td><code>{{ h.source_code }}</code></td>
+              <td><span class="pill" :class="h.is_alive ? 'completed' : 'failed'">{{ h.is_alive ? '存活' : '失效' }}</span></td>
+              <td>{{ h.http_status }} · {{ h.latency_ms }}ms</td>
+              <td class="mono">{{ h.play_url }}</td>
+              <td class="mono">{{ h.error_msg || '-' }}</td>
+            </tr>
+            <tr v-if="!healthLogs.length"><td colspan="6" class="muted">点击右上角按钮开始首次并发巡检</td></tr>
+          </tbody>
+        </table>
+      </section>
+
       <!-- Phase 3: Comments Moderation -->
       <section v-else-if="activeTab === 'comments'">
         <h1>影评与留言审核</h1>
@@ -1259,6 +1580,23 @@ onMounted(boot);
         <label>备注 <input v-model="videoForm.remarks" /></label>
         <label>评分 <input v-model.number="videoForm.rating" type="number" step="0.1" /></label>
         <label>海报 URL <input v-model="videoForm.poster_url" /></label>
+        <label>周更排期（追番表）
+          <select v-model.number="videoForm.schedule_weekday">
+            <option :value="0">未排期</option>
+            <option :value="1">周一更新</option>
+            <option :value="2">周二更新</option>
+            <option :value="3">周三更新</option>
+            <option :value="4">周四更新</option>
+            <option :value="5">周五更新</option>
+            <option :value="6">周六更新</option>
+            <option :value="7">周日更新</option>
+          </select>
+        </label>
+        <label>单部点播价（分，0 为不单独售卖） <input v-model.number="videoForm.tvod_price_cents" type="number" min="0" /></label>
+      </div>
+      <div v-if="videoForm.id" class="inline-form" style="margin-top:12px">
+        <input v-model="tmdbApiKey" placeholder="TMDB API Key（可选，留空读取系统配置）" />
+        <button type="button" class="btn ghost" @click="scrapeVideoFromTMDB">TMDB 一键刮削海报与简介</button>
       </div>
       <label style="margin-top:10px;display:block">简介 <textarea v-model="videoForm.synopsis" rows="3" /></label>
       <div class="checks">
@@ -1337,6 +1675,39 @@ onMounted(boot);
       <div class="actions" style="margin-top:14px">
         <button class="btn ghost" @click="configPlugin = null">取消</button>
         <button class="btn primary" @click="savePluginConfig">保存并热重载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: MacCMS v10 Official Store Plugin Migrator Wizard -->
+  <div v-if="showMigratorModal" class="modal-mask" @click.self="showMigratorModal = false">
+    <div class="modal wide">
+      <h2>苹果CMS v10 一键无损迁移向导（官方商店插件）</h2>
+      <p class="muted" style="text-align:left;margin-bottom:12px">支持直连旧站 MySQL 或粘贴 JSON 导出包，自动拆分 <code>$$$/#/$</code> 为规范化剧集表。</p>
+      <div class="form-grid">
+        <label>苹果CMS MySQL DSN（如 user:pass@tcp(127.0.0.1:3306)/maccms?charset=utf8mb4）
+          <input v-model="migratorForm.mysql_dsn" placeholder="直连 MySQL 时填写（留空则使用下方 JSON 快照）" />
+        </label>
+        <label>数据表前缀 <input v-model="migratorForm.table_prefix" placeholder="mac_" /></label>
+      </div>
+      <label style="display:block;margin-top:10px">或粘贴离线 JSON 导出包 (snapshot_json)
+        <textarea v-model="migratorForm.snapshot_json" rows="5" style="font-family:monospace" placeholder='{"categories":[{"type_id":1,"type_name":"电影","type_en":"movies"}],"videos":[...]}' />
+      </label>
+      <div class="checks" style="margin-top:10px">
+        <label><input v-model="migratorForm.dry_run" type="checkbox" /> 演练模式 Dry-Run（仅预览统计，不写入数据库）</label>
+        <label><input v-model="migratorForm.migrate_users" type="checkbox" /> 同时迁移旧站会员账号与积分</label>
+      </div>
+      <div v-if="migratorResult" class="alert ok" style="margin-top:12px">
+        模式：{{ migratorResult.mode }} ({{ migratorResult.dry_run ? '演练' : '正式写入' }}) ·
+        分类 +{{ migratorResult.categories_imported }} ·
+        新增影片 {{ migratorResult.videos_created }} ·
+        更新影片 {{ migratorResult.videos_updated }} ·
+        规范化剧集 {{ migratorResult.episodes_imported }} ·
+        迁移会员 {{ migratorResult.users_imported }}
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn ghost" @click="showMigratorModal = false">关闭</button>
+        <button class="btn primary" @click="runMacCMSMigration">{{ migratorForm.dry_run ? '执行演练预览' : '开始正式迁移' }}</button>
       </div>
     </div>
   </div>

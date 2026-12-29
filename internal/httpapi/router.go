@@ -23,10 +23,14 @@ import (
 	"github.com/Berg-E5/openvod/internal/modules/collector"
 	"github.com/Berg-E5/openvod/internal/modules/commerce"
 	"github.com/Berg-E5/openvod/internal/modules/community"
+	"github.com/Berg-E5/openvod/internal/modules/healthcheck"
 	"github.com/Berg-E5/openvod/internal/modules/identity"
 	"github.com/Berg-E5/openvod/internal/modules/media"
 	"github.com/Berg-E5/openvod/internal/modules/playback"
+	"github.com/Berg-E5/openvod/internal/modules/scraper"
 	"github.com/Berg-E5/openvod/internal/modules/search"
+	"github.com/Berg-E5/openvod/internal/modules/seo"
+	"github.com/Berg-E5/openvod/internal/modules/watchparty"
 	"github.com/Berg-E5/openvod/internal/plugin"
 	"github.com/Berg-E5/openvod/internal/theme"
 	"gorm.io/gorm"
@@ -48,8 +52,58 @@ type Dependencies struct {
 	Media           *media.Service
 	Community       *community.Service
 	Commerce        *commerce.Service
+	Scraper         *scraper.TMDBService
+	SEO             *seo.Service
+	Health          *healthcheck.Service
+	WatchParty      *watchparty.Hub
 	Theme           *theme.Engine
 	Plugins         *plugin.Manager
+}
+
+func requestBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := r.Host
+	if host == "" {
+		host = "localhost:8080"
+	}
+	return scheme + "://" + host
+}
+
+func servePluginRoute(w http.ResponseWriter, r *http.Request, pm *plugin.Manager, pluginID, subPath string, isPublic bool) {
+	if pm == nil {
+		writeError(w, http.StatusNotFound, 40401, "plugin engine disabled")
+		return
+	}
+	qMap := make(map[string]string, len(r.URL.Query()))
+	for k, vals := range r.URL.Query() {
+		if len(vals) > 0 {
+			qMap[k] = vals[0]
+		}
+	}
+	var bodyMap map[string]any
+	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&bodyMap)
+	}
+	resp, err := pm.InvokeRoute(r.Context(), pluginID, isPublic, plugin.RouteRequest{
+		Method: r.Method,
+		Path:   "/" + strings.TrimPrefix(subPath, "/"),
+		Query:  qMap,
+		Body:   bodyMap,
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, 40401, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", resp.ContentType)
+	w.WriteHeader(resp.Status)
+	if str, ok := resp.Body.(string); ok && !strings.Contains(resp.ContentType, "json") {
+		_, _ = w.Write([]byte(str))
+		return
+	}
+	_ = json.NewEncoder(w).Encode(resp.Body)
 }
 
 type envelope struct {
@@ -123,7 +177,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"app":     deps.Config.App.Name,
-				"version": "1.0.0-ga",
+				"version": "1.1.0",
 				"env":     deps.Config.App.Env,
 				"ssr":     deps.Config.App.EnableSSR,
 				"db":      deps.Config.Database.Driver,
@@ -310,6 +364,49 @@ func NewRouter(deps Dependencies) http.Handler {
 				_ = deps.Community.RemoveFavorite(r.Context(), claims.UserID, vid)
 				writeJSON(w, http.StatusOK, map[string]any{"favorited": false})
 			})
+
+			// V1.1: Daily Check-in, Referral Growth Summary & Online Orders / TVOD
+			me.Get("/growth", func(w http.ResponseWriter, r *http.Request) {
+				claims := identity.ClaimsFromContext(r.Context())
+				summary, err := deps.Commerce.GetGrowthSummary(r.Context(), claims.UserID)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, summary)
+			})
+			me.Post("/checkin", func(w http.ResponseWriter, r *http.Request) {
+				claims := identity.ClaimsFromContext(r.Context())
+				res, err := deps.Commerce.DailyCheckin(r.Context(), claims.UserID)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, res)
+			})
+			me.Get("/orders", func(w http.ResponseWriter, r *http.Request) {
+				claims := identity.ClaimsFromContext(r.Context())
+				items, err := deps.Commerce.ListOrders(r.Context(), claims.UserID, 30)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			me.Post("/orders", func(w http.ResponseWriter, r *http.Request) {
+				claims := identity.ClaimsFromContext(r.Context())
+				var in commerce.CreateOrderInput
+				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				order, err := deps.Commerce.CreateOrder(r.Context(), claims.UserID, in)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusCreated, order)
+			})
 		})
 
 		// --- Public ViewModel, Signed ABR HLS, M3U8 Proxy, Danmaku & Comments ---
@@ -387,6 +484,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				if err != nil {
 					if errors.Is(err, playback.ErrVIPRequired) {
 						writeError(w, http.StatusForbidden, 40302, err.Error())
+						return
+					}
+					if errors.Is(err, playback.ErrTVODRequired) {
+						writeError(w, http.StatusPaymentRequired, 40303, err.Error())
 						return
 					}
 					writeError(w, http.StatusNotFound, 40401, "episode not found")
@@ -544,6 +645,145 @@ func NewRouter(deps Dependencies) http.Handler {
 				}
 				writeJSON(w, http.StatusCreated, rec)
 			})
+
+			// V1.1: Weekly Schedule, Topics, Hot Searches, Watch Party & Payment Webhooks
+			pub.Get("/schedule", func(w http.ResponseWriter, r *http.Request) {
+				days, err := deps.Catalog.GetWeeklySchedule(r.Context())
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				wd := int(time.Now().Weekday())
+				if wd == 0 {
+					wd = 7
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"today_weekday": wd, "days": days})
+			})
+
+			pub.Get("/topics", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Catalog.ListTopics(r.Context(), false)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			pub.Get("/topics/{slug}", func(w http.ResponseWriter, r *http.Request) {
+				detail, err := deps.Catalog.GetTopicDetail(r.Context(), chi.URLParam(r, "slug"))
+				if err != nil {
+					writeError(w, http.StatusNotFound, 40401, "topic not found")
+					return
+				}
+				writeJSON(w, http.StatusOK, detail)
+			})
+
+			pub.Get("/hot-searches", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Catalog.ListHotSearches(r.Context(), 12)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+
+			if deps.WatchParty != nil {
+				pub.Post("/watchparty/rooms", func(w http.ResponseWriter, r *http.Request) {
+					var req struct {
+						EpisodeID int64  `json:"episode_id"`
+						HostName  string `json:"host_name"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.EpisodeID <= 0 {
+						writeError(w, http.StatusBadRequest, 40001, "episode_id is required")
+						return
+					}
+					var ep domain.VideoEpisode
+					if err := deps.DB.First(&ep, req.EpisodeID).Error; err != nil {
+						writeError(w, http.StatusNotFound, 40401, "episode not found")
+						return
+					}
+					var vid domain.Video
+					_ = deps.DB.First(&vid, ep.VideoID).Error
+					host := strings.TrimSpace(req.HostName)
+					if host == "" {
+						if c := deps.Identity.OptionalClaims(r); c != nil {
+							host = c.Username
+						}
+					}
+					room := deps.WatchParty.CreateRoom(ep.ID, vid.Title, ep.Title, host)
+					writeJSON(w, http.StatusCreated, map[string]any{
+						"room": room,
+						"url":  "/party/" + room.Code,
+					})
+				})
+				pub.Get("/watchparty/{code}", func(w http.ResponseWriter, r *http.Request) {
+					room, ok := deps.WatchParty.GetRoom(chi.URLParam(r, "code"))
+					if !ok {
+						writeError(w, http.StatusNotFound, 40401, "room not found")
+						return
+					}
+					writeJSON(w, http.StatusOK, room)
+				})
+				pub.Get("/watchparty/{code}/ws", func(w http.ResponseWriter, r *http.Request) {
+					nick := r.URL.Query().Get("nick")
+					deps.WatchParty.ServeWS(w, r, chi.URLParam(r, "code"), nick)
+				})
+			}
+
+			// Epay MD5 async callback
+			epayHandler := func(w http.ResponseWriter, r *http.Request) {
+				_ = r.ParseForm()
+				params := make(map[string]string)
+				for k, v := range r.Form {
+					if len(v) > 0 {
+						params[k] = v[0]
+					}
+				}
+				secret := deps.Commerce.EpaySecret(r.Context())
+				if !commerce.VerifyEpaySignature(params, secret) {
+					http.Error(w, "invalid signature", http.StatusForbidden)
+					return
+				}
+				if params["trade_status"] == "TRADE_SUCCESS" {
+					_, _ = deps.Commerce.CompleteOrder(r.Context(), params["out_trade_no"], params["trade_no"])
+				}
+				_, _ = w.Write([]byte("success"))
+			}
+			pub.Get("/pay/notify/epay", epayHandler)
+			pub.Post("/pay/notify/epay", epayHandler)
+
+			// Stripe HMAC-SHA256 Webhook
+			pub.Post("/pay/notify/stripe", func(w http.ResponseWriter, r *http.Request) {
+				raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+				if err != nil {
+					http.Error(w, "read error", http.StatusBadRequest)
+					return
+				}
+				secret := deps.Commerce.StripeWebhookSecret(r.Context())
+				if !commerce.VerifyStripeSignature(raw, r.Header.Get("Stripe-Signature"), secret) {
+					http.Error(w, "invalid stripe signature", http.StatusForbidden)
+					return
+				}
+				var ev struct {
+					Type string `json:"type"`
+					Data struct {
+						Object struct {
+							ID                string            `json:"id"`
+							ClientReferenceID string            `json:"client_reference_id"`
+							Metadata          map[string]string `json:"metadata"`
+						} `json:"object"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal(raw, &ev); err == nil && ev.Type == "checkout.session.completed" {
+					orderNo := ev.Data.Object.ClientReferenceID
+					if orderNo == "" {
+						orderNo = ev.Data.Object.Metadata["order_no"]
+					}
+					if orderNo != "" {
+						_, _ = deps.Commerce.CompleteOrder(r.Context(), orderNo, ev.Data.Object.ID)
+					}
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"received": true})
+			})
 		})
 
 		// --- Admin Management API (Protected by JWT + RBAC) ---
@@ -682,6 +922,9 @@ func NewRouter(deps Dependencies) http.Handler {
 				if deps.Search != nil {
 					_ = deps.Search.IndexVideo(r.Context(), v)
 				}
+				if v.Status == domain.VideoStatusPublished && deps.Plugins != nil {
+					_, _ = deps.Plugins.RunHook(r.Context(), "video.after_publish", map[string]any{"id": v.ID, "slug": v.Slug, "title": v.Title})
+				}
 				audit(r, "video.create", v.Slug, v.Title)
 				writeJSON(w, http.StatusCreated, v)
 			})
@@ -717,7 +960,33 @@ func NewRouter(deps Dependencies) http.Handler {
 				if deps.Search != nil {
 					_ = deps.Search.IndexVideo(r.Context(), *updated)
 				}
+				if updated.Status == domain.VideoStatusPublished && deps.Plugins != nil {
+					_, _ = deps.Plugins.RunHook(r.Context(), "video.after_publish", map[string]any{"id": updated.ID, "slug": updated.Slug, "title": updated.Title})
+				}
 				audit(r, "video.update", strconv.FormatInt(id, 10), updated.Title)
+				writeJSON(w, http.StatusOK, updated)
+			})
+			adm.Post("/videos/{id}/scrape-tmdb", func(w http.ResponseWriter, r *http.Request) {
+				if deps.Scraper == nil {
+					writeError(w, http.StatusBadRequest, 40001, "scraper disabled")
+					return
+				}
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid video id")
+					return
+				}
+				var req scraper.ScrapeRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				updated, err := deps.Scraper.ScrapeVideo(r.Context(), id, req)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				if deps.Search != nil {
+					_ = deps.Search.IndexVideo(r.Context(), *updated)
+				}
+				audit(r, "video.scrape_tmdb", strconv.FormatInt(id, 10), updated.TMDBID)
 				writeJSON(w, http.StatusOK, updated)
 			})
 			adm.Delete("/videos/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -1308,9 +1577,42 @@ func NewRouter(deps Dependencies) http.Handler {
 				writeJSON(w, http.StatusOK, map[string]any{"settings": deps.Theme.Settings()})
 			})
 
-			// Goja Plugins Lifecycle
+			// Goja Plugins Lifecycle & Official Plugin Store (v1.1)
+			adm.Get("/store/plugins", func(w http.ResponseWriter, r *http.Request) {
+				apps, err := deps.Plugins.ListStoreApps()
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": apps})
+			})
+			adm.Post("/store/plugins/{id}/install", func(w http.ResponseWriter, r *http.Request) {
+				id := chi.URLParam(r, "id")
+				m, err := deps.Plugins.InstallFromStore(r.Context(), id)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "plugin.store_install", m.ID, m.Version)
+				writeJSON(w, http.StatusCreated, m)
+			})
+
 			adm.Get("/plugins", func(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusOK, map[string]any{"items": deps.Plugins.ListStates()})
+			})
+			adm.Delete("/plugins/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id := chi.URLParam(r, "id")
+				if err := deps.Plugins.UninstallPlugin(r.Context(), id); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "plugin.uninstall", id, "")
+				writeJSON(w, http.StatusOK, map[string]any{"uninstalled": id})
+			})
+			adm.HandleFunc("/plugins/{id}/call/*", func(w http.ResponseWriter, r *http.Request) {
+				id := chi.URLParam(r, "id")
+				sub := chi.URLParam(r, "*")
+				servePluginRoute(w, r, deps.Plugins, id, sub, false)
 			})
 			adm.Post("/plugins/upload", func(w http.ResponseWriter, r *http.Request) {
 				if err := r.ParseMultipartForm(10 << 20); err != nil {
@@ -1384,7 +1686,208 @@ func NewRouter(deps Dependencies) http.Handler {
 				_ = deps.Community.DeleteComment(r.Context(), id)
 				writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 			})
+
+			// V1.1: Editorial Topics, Dead-Link Health Probe, Search Insights, Orders & System Settings
+			adm.Get("/topics", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Catalog.ListTopics(r.Context(), true)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			adm.Post("/topics", func(w http.ResponseWriter, r *http.Request) {
+				var t domain.Topic
+				if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				if err := deps.Catalog.CreateTopic(r.Context(), &t); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "topic.create", t.Slug, t.Title)
+				writeJSON(w, http.StatusCreated, t)
+			})
+			adm.Put("/topics/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid topic id")
+					return
+				}
+				var t domain.Topic
+				if err := json.NewDecoder(r.Body).Decode(&t); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				updated, err := deps.Catalog.UpdateTopic(r.Context(), id, &t)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, updated)
+			})
+			adm.Delete("/topics/{id}", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid topic id")
+					return
+				}
+				_ = deps.Catalog.DeleteTopic(r.Context(), id)
+				writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+			})
+			adm.Put("/topics/{id}/videos", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid topic id")
+					return
+				}
+				var body struct {
+					VideoIDs []int64 `json:"video_ids"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				if err := deps.Catalog.SetTopicVideos(r.Context(), id, body.VideoIDs); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"saved": len(body.VideoIDs)})
+			})
+
+			adm.Post("/health/probe", func(w http.ResponseWriter, r *http.Request) {
+				if deps.Health == nil {
+					writeError(w, http.StatusBadRequest, 40001, "health checker disabled")
+					return
+				}
+				var body struct {
+					Limit int `json:"limit"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				report, err := deps.Health.RunProbe(r.Context(), body.Limit)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "health.probe", "episodes", fmt.Sprintf("checked=%d dead=%d", report.CheckedTotal, report.DeadTotal))
+				writeJSON(w, http.StatusOK, report)
+			})
+			adm.Get("/health/logs", func(w http.ResponseWriter, r *http.Request) {
+				if deps.Health == nil {
+					writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+					return
+				}
+				items, err := deps.Health.RecentLogs(r.Context(), 50)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+
+			adm.Get("/analytics/searches", func(w http.ResponseWriter, r *http.Request) {
+				hot, _ := deps.Catalog.ListHotSearches(r.Context(), 20)
+				missing, _ := deps.Catalog.ListMissingSearches(r.Context(), 20)
+				writeJSON(w, http.StatusOK, map[string]any{
+					"hot":     hot,
+					"missing": missing,
+				})
+			})
+
+			adm.Get("/orders", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Commerce.ListOrders(r.Context(), 0, 100)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			adm.Post("/orders/{orderNo}/mark-paid", func(w http.ResponseWriter, r *http.Request) {
+				orderNo := chi.URLParam(r, "orderNo")
+				settled, err := deps.Commerce.CompleteOrder(r.Context(), orderNo, "MANUAL-"+time.Now().Format("20060102150405"))
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "order.mark_paid", orderNo, fmt.Sprintf("amount=%d", settled.AmountCents))
+				writeJSON(w, http.StatusOK, settled)
+			})
+
+			adm.Get("/settings", func(w http.ResponseWriter, r *http.Request) {
+				var rows []domain.SystemSetting
+				_ = deps.DB.Order("group_name ASC, key_name ASC").Find(&rows).Error
+				writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+			})
+			adm.Put("/settings", func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					GroupName string `json:"group_name"`
+					KeyName   string `json:"key_name"`
+					Value     any    `json:"value"`
+					IsSecret  bool   `json:"is_secret"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.GroupName == "" || req.KeyName == "" {
+					writeError(w, http.StatusBadRequest, 40001, "group_name and key_name are required")
+					return
+				}
+				rec := domain.SystemSetting{
+					GroupName: req.GroupName,
+					KeyName:   req.KeyName,
+					ValueJSON: domain.JSONMap{"value": req.Value},
+					IsSecret:  req.IsSecret,
+					UpdatedAt: time.Now(),
+				}
+				if err := deps.DB.Save(&rec).Error; err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "settings.update", req.GroupName+"."+req.KeyName, "")
+				writeJSON(w, http.StatusOK, rec)
+			})
 		})
+	})
+
+	// 1b. Industrial SEO Routes (robots.txt + sharded Sitemaps)
+	if deps.SEO != nil {
+		r.Get("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = w.Write([]byte(deps.SEO.RobotsTxt(requestBaseURL(r), deps.Config.App.AdminPath)))
+		})
+		r.Get("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+			raw, err := deps.SEO.SitemapIndexXML(r.Context(), requestBaseURL(r))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			_, _ = w.Write(raw)
+		})
+		r.Get("/sitemap-pages.xml", func(w http.ResponseWriter, r *http.Request) {
+			raw, err := deps.SEO.SitemapPagesXML(r.Context(), requestBaseURL(r))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			_, _ = w.Write(raw)
+		})
+		r.Get("/sitemap-videos-{page}.xml", func(w http.ResponseWriter, r *http.Request) {
+			page, _ := strconv.Atoi(chi.URLParam(r, "page"))
+			raw, err := deps.SEO.SitemapVideosXML(r.Context(), requestBaseURL(r), page)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			_, _ = w.Write(raw)
+		})
+	}
+
+	// 1c. Public Plugin Extension Routes (/ext/{pluginID}/* e.g. /ext/tvbox-source/vod)
+	r.HandleFunc("/ext/{pluginID}/*", func(w http.ResponseWriter, r *http.Request) {
+		pid := chi.URLParam(r, "pluginID")
+		sub := chi.URLParam(r, "*")
+		servePluginRoute(w, r, deps.Plugins, pid, sub, true)
 	})
 
 	// 2. Local media server with HMAC anti-hotlink protection on HLS .ts segments
@@ -1510,11 +2013,75 @@ func NewRouter(deps Dependencies) http.Handler {
 				Page:     page,
 				PageSize: 24,
 			})
+			hotSearches, _ := deps.Catalog.ListHotSearches(r.Context(), 10)
 			deps.Theme.Render(w, "pages/category.html", map[string]any{
-				"site":    boot,
-				"ads":     deps.Commerce.ActiveAdMap(r.Context()),
-				"keyword": kw,
-				"result":  list,
+				"site":         boot,
+				"ads":          deps.Commerce.ActiveAdMap(r.Context()),
+				"keyword":      kw,
+				"hot_searches": hotSearches,
+				"result":       list,
+			})
+		})
+
+		r.Get("/schedule", func(w http.ResponseWriter, r *http.Request) {
+			boot, _ := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
+			days, _ := deps.Catalog.GetWeeklySchedule(r.Context())
+			wd := int(time.Now().Weekday())
+			if wd == 0 {
+				wd = 7
+			}
+			deps.Theme.Render(w, "pages/schedule.html", map[string]any{
+				"site":          boot,
+				"ads":           deps.Commerce.ActiveAdMap(r.Context()),
+				"days":          days,
+				"today_weekday": wd,
+			})
+		})
+
+		r.Get("/topics", func(w http.ResponseWriter, r *http.Request) {
+			boot, _ := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
+			topics, _ := deps.Catalog.ListTopics(r.Context(), false)
+			deps.Theme.Render(w, "pages/topics.html", map[string]any{
+				"site":   boot,
+				"ads":    deps.Commerce.ActiveAdMap(r.Context()),
+				"topics": topics,
+			})
+		})
+
+		r.Get("/topic/{slug}", func(w http.ResponseWriter, r *http.Request) {
+			slug := chi.URLParam(r, "slug")
+			boot, _ := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
+			td, err := deps.Catalog.GetTopicDetail(r.Context(), slug)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			deps.Theme.Render(w, "pages/topic_detail.html", map[string]any{
+				"site":   boot,
+				"ads":    deps.Commerce.ActiveAdMap(r.Context()),
+				"topic":  td.Topic,
+				"videos": td.Videos,
+			})
+		})
+
+		r.Get("/party/{code}", func(w http.ResponseWriter, r *http.Request) {
+			if deps.WatchParty == nil {
+				http.NotFound(w, r)
+				return
+			}
+			code := chi.URLParam(r, "code")
+			room, ok := deps.WatchParty.GetRoom(code)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			boot, _ := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
+			manifest, _ := deps.Playback.ResolvePlayback(r.Context(), room.EpisodeID)
+			deps.Theme.Render(w, "pages/party.html", map[string]any{
+				"site":     boot,
+				"ads":      deps.Commerce.ActiveAdMap(r.Context()),
+				"room":     room,
+				"manifest": manifest,
 			})
 		})
 
@@ -1530,9 +2097,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				deps.Hits.Record(detail.Video.ID)
 			}
 			deps.Theme.Render(w, "pages/detail.html", map[string]any{
-				"site":   boot,
-				"ads":    deps.Commerce.ActiveAdMap(r.Context()),
-				"detail": detail,
+				"site":    boot,
+				"ads":     deps.Commerce.ActiveAdMap(r.Context()),
+				"detail":  detail,
+				"json_ld": seo.VideoJSONLD(requestBaseURL(r), detail),
 			})
 		})
 
@@ -1545,7 +2113,8 @@ func NewRouter(deps Dependencies) http.Handler {
 			boot, _ := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
 			manifest, err := deps.Playback.ResolvePlayback(r.Context(), epID)
 			vipBlocked := errors.Is(err, playback.ErrVIPRequired)
-			if err != nil && !vipBlocked {
+			tvodBlocked := errors.Is(err, playback.ErrTVODRequired)
+			if err != nil && !vipBlocked && !tvodBlocked {
 				http.NotFound(w, r)
 				return
 			}
@@ -1557,12 +2126,13 @@ func NewRouter(deps Dependencies) http.Handler {
 				detail, _ = deps.Catalog.GetVideoDetail(r.Context(), manifest.VideoSlug)
 			}
 			deps.Theme.Render(w, "pages/play.html", map[string]any{
-				"site":        boot,
-				"ads":         deps.Commerce.ActiveAdMap(r.Context()),
-				"manifest":    manifest,
-				"vip_blocked": vipBlocked,
-				"episode_id":  epID,
-				"detail":      detail,
+				"site":         boot,
+				"ads":          deps.Commerce.ActiveAdMap(r.Context()),
+				"manifest":     manifest,
+				"vip_blocked":  vipBlocked,
+				"tvod_blocked": tvodBlocked,
+				"episode_id":   epID,
+				"detail":       detail,
 			})
 		})
 	}

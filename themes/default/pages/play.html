@@ -13,6 +13,7 @@
         <a href="/video/{{ manifest.VideoSlug }}">← 返回详情</a>
         <h1>{{ manifest.VideoTitle }} · {{ manifest.EpisodeTitle }}</h1>
         <span class="badge">{{ manifest.SourceName }}</span>
+        <button id="start-party-btn" type="button" class="ghost-btn" style="padding:5px 12px;font-size:13px">一起看</button>
         {% if manifest.NextEpisodeID > 0 %}
           <a class="next-ep-btn" href="/play/{{ manifest.NextEpisodeID }}">下一集 →</a>
         {% endif %}
@@ -25,10 +26,10 @@
     <div class="player-stage">
       <div id="openvod-player" class="player-box"></div>
       <button id="skip-intro-btn" type="button" class="skip-intro hidden">跳过片头 →</button>
-      <div id="vip-gate-overlay" class="vip-gate {% if not vip_blocked %}hidden{% endif %}">
+      <div id="vip-gate-overlay" class="vip-gate {% if not vip_blocked and not tvod_blocked %}hidden{% endif %}">
         <div class="vip-gate-card">
-          <span class="vip-tag lg">VIP 专享</span>
-          <h2 id="vip-gate-title">开通 VIP 会员或兑换卡密解锁完整正片</h2>
+          <span class="vip-tag lg">{% if tvod_blocked %}付费点播{% else %}VIP 专享{% endif %}</span>
+          <h2 id="vip-gate-title">{% if tvod_blocked %}本片需单部点播解锁完整正片{% else %}开通 VIP 会员或兑换卡密解锁完整正片{% endif %}</h2>
           <p class="meta">支持 1080P 原画、多画质切换与跨端无广告畅看。</p>
           <div class="detail-actions" style="justify-content:center;margin-top:16px">
             <button type="button" class="cta-btn" onclick="window.OpenVODAuth.openModal('login')">登录 VIP 账号</button>
@@ -234,5 +235,19 @@
 
   window.addEventListener('openvod:auth-changed', initPlayer);
   initPlayer();
+
+  const spBtn = document.getElementById('start-party-btn');
+  if (spBtn) {
+    spBtn.addEventListener('click', async () => {
+      const headers = { 'Content-Type': 'application/json' };
+      const tok = window.OpenVODAuth.getToken();
+      if (tok) headers.Authorization = 'Bearer ' + tok;
+      const r = await fetch('/api/v1/public/watchparty/rooms', {
+        method: 'POST', headers, body: JSON.stringify({ episode_id: episodeId })
+      });
+      const j = await r.json();
+      if (r.ok && j.data?.url) window.location.href = j.data.url;
+    });
+  }
 </script>
 {% endblock %}

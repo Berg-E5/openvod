@@ -5,7 +5,7 @@
 {% block content %}
   <div id="user-guest" class="panel-box hidden">
     <h2>请先登录会员账号</h2>
-    <p class="meta">登录后可同步跨端观影记录、追剧收藏并兑换 VIP 会员卡密。</p>
+    <p class="meta">登录后可同步跨端观影记录、追剧收藏、每日签到领积分、邀请好友得 VIP 并在线开通会员。</p>
     <button type="button" class="cta-btn" style="margin-top:14px" onclick="window.OpenVODAuth.openModal('login')">立即登录 / 注册</button>
   </div>
 
@@ -16,10 +16,33 @@
         <p id="u-meta" class="meta"></p>
       </div>
       <div class="profile-actions">
+        <button id="u-checkin-btn" type="button" class="cta-btn">每日签到领积分</button>
         <span id="u-vip-badge" class="vip-pill"></span>
         <button id="u-logout-btn" type="button" class="ghost-btn">退出登录</button>
       </div>
     </section>
+
+    <div class="growth-grid">
+      <section class="panel-box">
+        <h2 style="margin-top:0">邀请好友裂变奖励</h2>
+        <p class="meta">好友通过你的专属链接注册，你立即获赠 <strong>3 天 VIP + 50 积分</strong>！</p>
+        <div class="redeem-row" style="margin-top:10px">
+          <input id="invite-link-input" type="text" readonly />
+          <button id="copy-invite-btn" type="button" class="ghost-btn">复制链接</button>
+        </div>
+        <p id="invite-stats" class="meta" style="margin-top:8px"></p>
+      </section>
+
+      <section class="panel-box">
+        <h2 style="margin-top:0">在线开通 VIP 会员</h2>
+        <div class="plan-row">
+          <button type="button" class="plan-card" data-days="30"><strong>月卡 30 天</strong><span>¥19.9</span></button>
+          <button type="button" class="plan-card" data-days="90"><strong>季卡 90 天</strong><span>¥49.9</span></button>
+          <button type="button" class="plan-card" data-days="365"><strong>年卡 365 天</strong><span>¥149</span></button>
+        </div>
+        <p id="order-msg" class="meta" style="margin-top:10px"></p>
+      </section>
+    </div>
 
     <section class="panel-box" style="margin-bottom:28px">
       <h2 style="margin-top:0">VIP 会员 / 积分卡密兑换</h2>
@@ -28,6 +51,11 @@
         <button type="submit" class="cta-btn">立即兑换</button>
       </form>
       <p id="redeem-msg" class="meta" style="margin-top:10px"></p>
+    </section>
+
+    <section class="panel-box" style="margin-bottom:28px">
+      <h2 style="margin-top:0">我的订单记录</h2>
+      <div id="order-list" class="order-list"></div>
     </section>
 
     <section class="section">
@@ -55,15 +83,17 @@
     }
     const headers = { Authorization: 'Bearer ' + tok };
     try {
-      const [meRes, histRes, favRes] = await Promise.all([
+      const [meRes, histRes, favRes, growthRes] = await Promise.all([
         fetch('/api/v1/me', { headers }),
         fetch('/api/v1/me/histories', { headers }),
         fetch('/api/v1/me/favorites', { headers }),
+        fetch('/api/v1/me/growth', { headers }),
       ]);
       if (!meRes.ok) throw new Error('unauthorized');
       const u = (await meRes.json()).data;
       const histories = (await histRes.json()).data.items || [];
       const favorites = (await favRes.json()).data.items || [];
+      const growth = (await growthRes.json()).data || {};
 
       guest.classList.add('hidden');
       dash.classList.remove('hidden');
@@ -74,6 +104,30 @@
       const badge = document.getElementById('u-vip-badge');
       badge.textContent = vipActive ? 'VIP 会员生效中' : '普通会员';
       badge.className = vipActive ? 'vip-pill active' : 'vip-pill';
+
+      const chkBtn = document.getElementById('u-checkin-btn');
+      if (growth.checked_in_today) {
+        chkBtn.textContent = `今日已签到 (连签 ${growth.current_streak} 天)`;
+        chkBtn.disabled = true;
+      } else {
+        chkBtn.textContent = growth.current_streak > 0 ? `签到 (已连签 ${growth.current_streak} 天)` : '每日签到领积分';
+        chkBtn.disabled = false;
+      }
+
+      const inviteUrl = `${window.location.origin}/?ref=${growth.invite_code || u.invite_code || ''}`;
+      document.getElementById('invite-link-input').value = inviteUrl;
+      document.getElementById('invite-stats').textContent = `邀请码：${growth.invite_code || '-'} · 已成功邀请 ${growth.referral_count || 0} 位好友`;
+
+      const orders = growth.orders || [];
+      document.getElementById('order-list').innerHTML = orders.length ? orders.map((o) => `
+        <div class="order-row">
+          <div><strong>${o.product_name}</strong><div class="meta">${o.order_no} · ${new Date(o.created_at).toLocaleString()}</div></div>
+          <div style="text-align:right">
+            <strong>¥${(o.amount_cents / 100).toFixed(2)}</strong>
+            <div class="meta">${o.status === 'paid' ? '已支付' : '待支付'}</div>
+          </div>
+        </div>
+      `).join('') : '<p class="empty">暂无订单记录</p>';
 
       const histEl = document.getElementById('history-grid');
       histEl.innerHTML = histories.length ? histories.map((h) => `
@@ -103,6 +157,50 @@
       dash.classList.add('hidden');
     }
   }
+
+  document.getElementById('u-checkin-btn').addEventListener('click', async () => {
+    const tok = window.OpenVODAuth.getToken();
+    const res = await fetch('/api/v1/me/checkin', { method: 'POST', headers: { Authorization: 'Bearer ' + tok } });
+    const j = await res.json();
+    if (res.ok && j.code === 0) {
+      alert(`签到成功！连续 ${j.data.streak_days} 天，获赠 +${j.data.points_awarded} 积分！`);
+      loadUserCenter();
+    } else {
+      alert(j.message || '签到失败');
+    }
+  });
+
+  document.getElementById('copy-invite-btn').addEventListener('click', () => {
+    const inp = document.getElementById('invite-link-input');
+    navigator.clipboard?.writeText(inp.value);
+    document.getElementById('copy-invite-btn').textContent = '已复制';
+    setTimeout(() => (document.getElementById('copy-invite-btn').textContent = '复制链接'), 1500);
+  });
+
+  document.querySelectorAll('.plan-card').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const days = Number(btn.dataset.days || 30);
+      const tok = window.OpenVODAuth.getToken();
+      const msgEl = document.getElementById('order-msg');
+      const res = await fetch('/api/v1/me/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: JSON.stringify({ product_type: 'vip_days', value: days, gateway: 'epay', return_url: window.location.href })
+      });
+      const j = await res.json();
+      if (res.ok && j.data) {
+        if (j.data.pay_url) { window.location.href = j.data.pay_url; }
+        else {
+          msgEl.textContent = `订单 ${j.data.order_no} 已创建（¥${(j.data.amount_cents / 100).toFixed(2)}），等待支付回调或管理员确认。`;
+          msgEl.style.color = '#34d399';
+          loadUserCenter();
+        }
+      } else {
+        msgEl.textContent = j.message || '下单失败';
+        msgEl.style.color = '#fb7185';
+      }
+    });
+  });
 
   document.getElementById('u-logout-btn').addEventListener('click', () => {
     window.OpenVODAuth.setToken('');

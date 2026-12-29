@@ -102,9 +102,94 @@ export interface VideoItem {
   genres?: string[];
   remarks: string;
   rating: number;
+  tmdb_id?: string;
+  schedule_weekday?: number;
+  tvod_price_cents?: number;
   status: number;
   is_featured: boolean;
   locked_fields?: string[];
+}
+
+export interface StoreAppItem {
+  id: string;
+  name: string;
+  version: string;
+  category: string;
+  author: string;
+  description: string;
+  tags: string[];
+  official: boolean;
+  endpoint?: string;
+  installed: boolean;
+  is_enabled: boolean;
+}
+
+export interface TopicItem {
+  id: number;
+  slug: string;
+  title: string;
+  sub_title: string;
+  cover_url: string;
+  description: string;
+  sort_order: number;
+  is_visible: boolean;
+  video_count: number;
+}
+
+export interface OrderItem {
+  id: number;
+  order_no: string;
+  user_id: number;
+  product_type: string;
+  product_id: number;
+  product_name: string;
+  value: number;
+  amount_cents: number;
+  gateway: string;
+  trade_no: string;
+  status: string;
+  created_at: string;
+  paid_at?: string;
+}
+
+export interface HealthLogItem {
+  id: number;
+  source_id: number;
+  source_code: string;
+  episode_id: number;
+  play_url: string;
+  http_status: number;
+  latency_ms: number;
+  is_alive: boolean;
+  error_msg: string;
+  checked_at: string;
+}
+
+export interface HealthReport {
+  checked_total: number;
+  alive_total: number;
+  dead_total: number;
+  sources: { source_id: number; source_code: string; checked: number; alive: number; dead: number; health_rate: number; avg_latency_ms: number }[];
+  dead_links: HealthLogItem[];
+}
+
+export interface SearchKeywordItem {
+  id: number;
+  keyword: string;
+  hit_count: number;
+  last_results: number;
+  last_searched_at: string;
+}
+
+export interface MigrationReport {
+  mode: string;
+  dry_run: boolean;
+  categories_imported: number;
+  videos_created: number;
+  videos_updated: number;
+  episodes_imported: number;
+  users_imported: number;
+  warnings?: string[];
 }
 
 export interface PlaySourceItem {
@@ -453,4 +538,41 @@ export const adminApi = {
       body: JSON.stringify({ old_password, new_password }),
     }),
   listAuditLogs: () => apiFetch<{ items: AuditLogItem[] }>('/admin/audit-logs'),
+
+  // V1.1: Official Plugin Store, TMDB Scraper, Topics, Orders, Dead-Link Health & Hot/Missing Searches
+  listStorePlugins: () => apiFetch<{ items: StoreAppItem[] }>('/admin/store/plugins'),
+  installStorePlugin: (id: string) =>
+    apiFetch<PluginManifest>(`/admin/store/plugins/${encodeURIComponent(id)}/install`, { method: 'POST' }),
+  uninstallPlugin: (id: string) =>
+    apiFetch<{ uninstalled: string }>(`/admin/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  callPluginAdmin: <T>(id: string, subPath: string, payload?: Record<string, unknown>) =>
+    apiFetch<T>(`/admin/plugins/${encodeURIComponent(id)}/call/${subPath.replace(/^\//, '')}`, {
+      method: payload ? 'POST' : 'GET',
+      body: payload ? JSON.stringify(payload) : undefined,
+    }),
+
+  scrapeTMDB: (videoId: number, payload: { api_key?: string; query?: string; media_type?: string; lock_all?: boolean }) =>
+    apiFetch<VideoItem>(`/admin/videos/${videoId}/scrape-tmdb`, { method: 'POST', body: JSON.stringify(payload) }),
+
+  listTopics: () => apiFetch<{ items: TopicItem[] }>('/admin/topics'),
+  createTopic: (payload: Partial<TopicItem>) =>
+    apiFetch<TopicItem>('/admin/topics', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteTopic: (id: number) => apiFetch<{ deleted: number }>(`/admin/topics/${id}`, { method: 'DELETE' }),
+  setTopicVideos: (id: number, videoIds: number[]) =>
+    apiFetch<{ saved: number }>(`/admin/topics/${id}/videos`, { method: 'PUT', body: JSON.stringify({ video_ids: videoIds }) }),
+
+  runHealthProbe: (limit = 40) =>
+    apiFetch<HealthReport>('/admin/health/probe', { method: 'POST', body: JSON.stringify({ limit }) }),
+  listHealthLogs: () => apiFetch<{ items: HealthLogItem[] }>('/admin/health/logs'),
+  getSearchAnalytics: () => apiFetch<{ hot: SearchKeywordItem[]; missing: SearchKeywordItem[] }>('/admin/analytics/searches'),
+
+  listOrders: () => apiFetch<{ items: OrderItem[] }>('/admin/orders'),
+  markOrderPaid: (orderNo: string) =>
+    apiFetch<OrderItem>(`/admin/orders/${encodeURIComponent(orderNo)}/mark-paid`, { method: 'POST' }),
+
+  saveSetting: (group_name: string, key_name: string, value: unknown, is_secret = false) =>
+    apiFetch<unknown>('/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ group_name, key_name, value, is_secret }),
+    }),
 };

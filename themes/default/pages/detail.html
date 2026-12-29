@@ -2,6 +2,12 @@
 
 {% block title %}{{ detail.Video.Title }} - {{ theme_settings.site_title }}{% endblock %}
 
+{% block head %}
+{% if json_ld %}
+<script type="application/ld+json">{{ json_ld|safe }}</script>
+{% endif %}
+{% endblock %}
+
 {% block content %}
   <article class="detail-hero">
     <img class="detail-poster" src="{{ detail.Video.PosterURL }}" alt="{{ detail.Video.Title }}" />
@@ -29,6 +35,13 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             立即播放
           </a>
+          <button id="create-party-btn" type="button" class="ghost-btn" data-ep="{{ detail.PlayLines.0.Episodes.0.ID }}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            发起一起看
+          </button>
+        {% endif %}
+        {% if detail.Video.TVODPriceCents > 0 %}
+          <button id="buy-tvod-btn" type="button" class="ghost-btn tvod-btn">单部点播解锁</button>
         {% endif %}
         <button id="fav-toggle-btn" type="button" class="ghost-btn">收藏追剧</button>
       </div>
@@ -168,5 +181,43 @@
   window.addEventListener('openvod:auth-changed', syncFavState);
   syncFavState();
   loadComments();
+
+  const partyBtn = document.getElementById('create-party-btn');
+  if (partyBtn) {
+    partyBtn.addEventListener('click', async () => {
+      const epId = Number(partyBtn.dataset.ep || 0);
+      if (!epId) return;
+      const headers = { 'Content-Type': 'application/json' };
+      const tok = window.OpenVODAuth.getToken();
+      if (tok) headers.Authorization = 'Bearer ' + tok;
+      const res = await fetch('/api/v1/public/watchparty/rooms', {
+        method: 'POST', headers, body: JSON.stringify({ episode_id: epId })
+      });
+      const j = await res.json();
+      if (res.ok && j.data?.url) {
+        window.location.href = j.data.url;
+      }
+    });
+  }
+
+  const buyTvodBtn = document.getElementById('buy-tvod-btn');
+  if (buyTvodBtn) {
+    buyTvodBtn.addEventListener('click', async () => {
+      const tok = window.OpenVODAuth.getToken();
+      if (!tok) { window.OpenVODAuth.openModal('login'); return; }
+      const res = await fetch('/api/v1/me/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: JSON.stringify({ product_type: 'tvod_video', product_id: videoId, gateway: 'epay', return_url: window.location.href })
+      });
+      const j = await res.json();
+      if (res.ok && j.data) {
+        if (j.data.pay_url) { window.location.href = j.data.pay_url; }
+        else { alert('已创建点播订单 ' + j.data.order_no + '，请在个人中心完成支付确认。'); window.location.href = '/user'; }
+      } else {
+        alert(j.message || '下单失败');
+      }
+    });
+  }
 </script>
 {% endblock %}

@@ -23,6 +23,8 @@
         {% for cat in site.Categories %}
           <a href="/category/{{ cat.Slug }}">{{ cat.Name }}</a>
         {% endfor %}
+        <a href="/schedule">追番表</a>
+        <a href="/topics">专题</a>
       </nav>
       <form class="search-form" action="/search" method="get" role="search">
         <input type="search" name="q" placeholder="搜索片名、演员..." value="{{ keyword }}" aria-label="搜索影片" />
@@ -65,6 +67,7 @@
       <form id="member-auth-form" class="auth-form">
         <input id="auth-username" type="text" placeholder="用户名（至少 3 位）" required />
         <input id="auth-email" type="email" placeholder="邮箱（选填）" class="hidden" />
+        <input id="auth-invite" type="text" placeholder="好友邀请码（选填）" class="hidden" />
         <input id="auth-password" type="password" placeholder="密码（至少 6 位）" required />
         <button type="submit" class="cta-btn full">立即提交</button>
       </form>
@@ -81,9 +84,15 @@
       const modal = document.getElementById('member-auth-modal');
       const errEl = document.getElementById('auth-error');
       const emailInput = document.getElementById('auth-email');
+      const inviteInput = document.getElementById('auth-invite');
       const titleEl = document.getElementById('auth-modal-title');
       const tabLogin = document.getElementById('tab-login');
       const tabReg = document.getElementById('tab-register');
+
+      const refFromUrl = new URLSearchParams(window.location.search).get('ref');
+      if (refFromUrl) {
+        localStorage.setItem('openvod_ref_code', refFromUrl);
+      }
 
       function setMode(m) {
         mode = m;
@@ -91,11 +100,14 @@
         if (m === 'register') {
           titleEl.textContent = '注册会员';
           emailInput.classList.remove('hidden');
+          inviteInput.classList.remove('hidden');
+          if (!inviteInput.value) inviteInput.value = localStorage.getItem('openvod_ref_code') || '';
           tabReg.classList.add('active');
           tabLogin.classList.remove('active');
         } else {
           titleEl.textContent = '会员登录';
           emailInput.classList.add('hidden');
+          inviteInput.classList.add('hidden');
           tabLogin.classList.add('active');
           tabReg.classList.remove('active');
         }
@@ -144,9 +156,10 @@
         errEl.classList.add('hidden');
         const username = document.getElementById('auth-username').value.trim();
         const email = emailInput.value.trim();
+        const invite_code = inviteInput.value.trim();
         const password = document.getElementById('auth-password').value;
         const endpoint = mode === 'register' ? '/api/v1/auth/register' : '/api/v1/auth/login';
-        const payload = mode === 'register' ? { username, email, password } : { identifier: username, password };
+        const payload = mode === 'register' ? { username, email, password, invite_code } : { identifier: username, password };
         try {
           const r = await fetch(endpoint, {
             method: 'POST',
