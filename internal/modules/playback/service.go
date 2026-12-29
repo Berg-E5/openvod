@@ -40,6 +40,8 @@ type PlaybackInfo struct {
 	URL             string         `json:"url"`
 	IframeURL       string         `json:"iframe_url"`
 	FallbackParsers []string       `json:"fallback_parsers,omitempty"`
+	PointsPlay      int            `json:"points_play"`
+	AdFree          bool           `json:"ad_free"`
 	VIPRequired     bool           `json:"vip_required"`
 	TVODPriceCents  int            `json:"tvod_price_cents"`
 	PreviewOnly     bool           `json:"preview_only"`
@@ -86,17 +88,43 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 	}
 
 	isActiveVIP := false
+	groupTrysee := 60
+	adFree := false
 	if viewer != nil {
 		if viewer.Role == "super_admin" || viewer.Role == "editor" {
 			isActiveVIP = true
-		} else if viewer.VIPExpireAt != nil && viewer.VIPExpireAt.After(time.Now()) {
-			isActiveVIP = true
+			adFree = true
+		} else {
+			vipValid := viewer.VIPExpireAt != nil && viewer.VIPExpireAt.After(time.Now())
+			if viewer.GroupID > 0 {
+				var grp domain.MemberGroup
+				if err := s.db.WithContext(ctx).First(&grp, viewer.GroupID).Error; err == nil {
+					if grp.CanWatchVIP && vipValid {
+						isActiveVIP = true
+					}
+					if grp.AdFree && (!grp.CanWatchVIP || vipValid) {
+						adFree = true
+					}
+					if grp.TryseeSec > 0 {
+						groupTrysee = grp.TryseeSec
+					}
+				}
+			}
+			if !isActiveVIP && vipValid {
+				isActiveVIP = true
+				adFree = true
+			}
+		}
+	} else {
+		var guest domain.MemberGroup
+		if err := s.db.WithContext(ctx).Where("code = ?", "guest").First(&guest).Error; err == nil && guest.TryseeSec > 0 {
+			groupTrysee = guest.TryseeSec
 		}
 	}
 
 	previewOnly := false
 	previewSec := 0
-	if video.TVODPriceCents > 0 {
+	if video.TVODPriceCents > 0 || video.PointsPlay > 0 {
 		ownsTVOD := false
 		if viewer != nil {
 			if viewer.Role == "super_admin" || viewer.Role == "editor" {
@@ -117,18 +145,24 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 			}
 		}
 	} else if ep.IsVIP && !isActiveVIP {
-		if ep.PreviewSec > 0 {
+		effPreview := ep.PreviewSec
+		if effPreview == 0 && groupTrysee > 0 {
+			effPreview = groupTrysee
+		}
+		if effPreview > 0 {
 			previewOnly = true
-			previewSec = ep.PreviewSec
+			previewSec = effPreview
 		} else {
 			return nil, ErrVIPRequired
 		}
 	}
 
 	pb := PlaybackInfo{
-		Mode:           "hls",
-		URL:            ep.PlayURL,
-		VIPRequired:    ep.IsVIP,
+		Mode:            "hls",
+		URL:             ep.PlayURL,
+		PointsPlay:      video.PointsPlay,
+		AdFree:          adFree,
+		VIPRequired:     ep.IsVIP,
 		TVODPriceCents: video.TVODPriceCents,
 		PreviewOnly:    previewOnly,
 		PreviewSec:    previewSec,

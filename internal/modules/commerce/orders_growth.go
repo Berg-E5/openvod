@@ -81,6 +81,17 @@ func (s *Service) CreateOrder(ctx context.Context, userID int64, in CreateOrderI
 		}
 		productName = fmt.Sprintf("单部点播解锁: %s", video.Title)
 		amountCents = video.TVODPriceCents
+		// Apply MemberGroup TVOD discount (e.g., Gold VIP 75% = 25% off)
+		var buyer domain.User
+		if err := s.db.WithContext(ctx).First(&buyer, userID).Error; err == nil {
+			grp := s.ResolveUserGroup(ctx, &buyer)
+			if grp.DiscountPct > 0 && grp.DiscountPct < 100 {
+				amountCents = amountCents * grp.DiscountPct / 100
+				if amountCents < 1 {
+					amountCents = 1
+				}
+			}
+		}
 		value = 1
 	default:
 		return nil, errors.New("不支持的商品类型 (vip_days / points / tvod_video)")
@@ -268,9 +279,11 @@ func (s *Service) CompleteOrder(ctx context.Context, orderNo, tradeNo string) (*
 				return err
 			}
 		case "points":
-			if err := tx.Model(&user).Update("points", user.Points+order.Value).Error; err != nil {
+			newPts := user.Points + order.Value
+			if err := tx.Model(&user).Update("points", newPts).Error; err != nil {
 				return err
 			}
+			recordPointLog(tx, order.UserID, order.Value, newPts, "order", order.OrderNo, "在线充值积分")
 		case "tvod_video":
 			var exist domain.UserPurchase
 			if err := tx.Where("user_id = ? AND video_id = ?", order.UserID, order.ProductID).First(&exist).Error; err == gorm.ErrRecordNotFound {
@@ -378,6 +391,7 @@ func (s *Service) DailyCheckin(ctx context.Context, userID int64) (*CheckinResul
 		if err := tx.Model(&user).Update("points", newPoints).Error; err != nil {
 			return err
 		}
+		recordPointLog(tx, userID, awarded, newPoints, "checkin", today, fmt.Sprintf("每日签到（连续 %d 天）", streak))
 
 		out = CheckinResult{
 			CheckinDate:   today,
@@ -436,11 +450,16 @@ func (s *Service) ApplyReferral(ctx context.Context, rawCode string, inviteeID i
 			base = *inviter.VIPExpireAt
 		}
 		newExp := base.Add(time.Duration(rewardDays) * 24 * time.Hour)
-		return tx.Model(&inviter).Updates(map[string]any{
+		newPts := inviter.Points + rewardPoints
+		if err := tx.Model(&inviter).Updates(map[string]any{
 			"vip_level":     1,
 			"vip_expire_at": newExp,
-			"points":        inviter.Points + rewardPoints,
-		}).Error
+			"points":        newPts,
+		}).Error; err != nil {
+			return err
+		}
+		recordPointLog(tx, inviter.ID, rewardPoints, newPts, "referral", code, "邀请新好友注册奖励")
+		return nil
 	})
 	if err != nil {
 		return nil, err
