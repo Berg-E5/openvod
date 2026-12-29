@@ -96,13 +96,34 @@ func AutoMigrate(db *gorm.DB) error {
 		&domain.VideoReport{},
 		&domain.Guestbook{},
 		&domain.FriendLink{},
+		&domain.MemberGroup{},
+		&domain.PointLog{},
+		&domain.Actor{},
 	)
+}
+
+// EnsureDefaultMemberGroups guarantees the 4 standard MacCMS-grade member tiers exist even on upgraded databases.
+func EnsureDefaultMemberGroups(db *gorm.DB) error {
+	defaults := []domain.MemberGroup{
+		{ID: 1, Code: "guest", Name: "游客", Level: 0, UpgradePoints: 0, ValidDays: 0, CanWatchVIP: false, CanDownload: false, AdFree: false, TryseeSec: 60, DiscountPct: 100, IsEnabled: true},
+		{ID: 2, Code: "member", Name: "普通会员", Level: 1, UpgradePoints: 0, ValidDays: 0, CanWatchVIP: false, CanDownload: true, AdFree: false, TryseeSec: 120, DiscountPct: 100, IsEnabled: true},
+		{ID: 3, Code: "vip_silver", Name: "白银 VIP", Level: 2, UpgradePoints: 300, ValidDays: 30, CanWatchVIP: true, CanDownload: true, AdFree: true, TryseeSec: 0, DiscountPct: 90, IsEnabled: true},
+		{ID: 4, Code: "vip_gold", Name: "黄金至尊 VIP", Level: 3, UpgradePoints: 800, ValidDays: 90, CanWatchVIP: true, CanDownload: true, AdFree: true, TryseeSec: 0, DiscountPct: 75, IsEnabled: true},
+	}
+	for _, g := range defaults {
+		var existing domain.MemberGroup
+		if err := db.Where("code = ?", g.Code).First(&existing).Error; err == gorm.ErrRecordNotFound {
+			_ = db.Create(&g).Error
+		}
+	}
+	return nil
 }
 
 // SeedDefaults initializes starter categories, play sources, default theme and ad slots.
 // Only in non-production (development) mode does it seed a default admin account and demo video;
 // production launches must complete the Web Setup Wizard to set custom credentials.
 func SeedDefaults(db *gorm.DB, seedDevDemo bool) error {
+	_ = EnsureDefaultMemberGroups(db)
 	var catCount int64
 	if err := db.Model(&domain.Category{}).Count(&catCount).Error; err != nil {
 		return err

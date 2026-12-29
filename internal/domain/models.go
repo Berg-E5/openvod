@@ -119,9 +119,13 @@ type Video struct {
 	Rating          float64        `gorm:"type:decimal(3,1);not null;default:0" json:"rating"`
 	RatingCount     int            `gorm:"not null;default:0" json:"rating_count"`
 	HitsTotal       int64          `gorm:"not null;default:0;index" json:"hits_total"`
-	HitsDay         int64          `gorm:"not null;default:0" json:"hits_day"`
-	HitsWeek        int64          `gorm:"not null;default:0" json:"hits_week"`
-	HitsMonth       int64          `gorm:"not null;default:0" json:"hits_month"`
+	HitsDay         int64          `gorm:"not null;default:0;index" json:"hits_day"`
+	HitsWeek        int64          `gorm:"not null;default:0;index" json:"hits_week"`
+	HitsMonth       int64          `gorm:"not null;default:0;index" json:"hits_month"`
+	UpCount         int64          `gorm:"column:up_count;not null;default:0" json:"up_count"`
+	DownCount       int64          `gorm:"column:down_count;not null;default:0" json:"down_count"`
+	Letter          string         `gorm:"column:letter;size:4;not null;default:'';index" json:"letter"`
+	PointsPlay      int            `gorm:"column:points_play;not null;default:0" json:"points_play"`
 	TMDBID          string         `gorm:"column:tmdb_id;size:32;not null;default:'';index" json:"tmdb_id"`
 	DoubanID        string         `gorm:"column:douban_id;size:32;not null;default:'';index" json:"douban_id"`
 	IMDBID          string         `gorm:"column:imdb_id;size:32;not null;default:''" json:"imdb_id"`
@@ -287,6 +291,7 @@ type User struct {
 	AvatarURL    string     `gorm:"column:avatar_url;size:512;not null;default:''" json:"avatar_url"`
 	PasswordHash string     `gorm:"column:password_hash;size:255;not null" json:"-"`
 	Role         string     `gorm:"column:role;size:32;not null;default:'member'" json:"role"`
+	GroupID      int64      `gorm:"column:group_id;not null;default:2;index" json:"group_id"`
 	VIPLevel     int16      `gorm:"column:vip_level;not null;default:0" json:"vip_level"`
 	VIPExpireAt  *time.Time `gorm:"column:vip_expire_at" json:"vip_expire_at,omitempty"`
 	Points       int        `gorm:"column:points;not null;default:0" json:"points"`
@@ -597,4 +602,51 @@ type FriendLink struct {
 	SortOrder int       `gorm:"column:sort_order;not null;default:0" json:"sort_order"`
 	IsEnabled bool      `gorm:"column:is_enabled;not null;default:true" json:"is_enabled"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// --- V1.3 Deep Feature Design Models (Member Groups, Point Ledger, Actor Profiles) ---
+
+type MemberGroup struct {
+	ID            int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Code          string    `gorm:"column:code;size:32;not null;uniqueIndex" json:"code"` // guest | member | vip_silver | vip_gold
+	Name          string    `gorm:"column:name;size:64;not null" json:"name"`
+	Level         int       `gorm:"column:level;not null;default:0" json:"level"`
+	UpgradePoints int       `gorm:"column:upgrade_points;not null;default:0" json:"upgrade_points"` // points needed to self-upgrade
+	ValidDays     int       `gorm:"column:valid_days;not null;default:30" json:"valid_days"`
+	CanWatchVIP   bool      `gorm:"column:can_watch_vip;not null;default:false" json:"can_watch_vip"`
+	CanDownload   bool      `gorm:"column:can_download;not null;default:true" json:"can_download"`
+	AdFree        bool      `gorm:"column:ad_free;not null;default:false" json:"ad_free"`
+	TryseeSec     int       `gorm:"column:trysee_sec;not null;default:60" json:"trysee_sec"`
+	DiscountPct   int       `gorm:"column:discount_pct;not null;default:100" json:"discount_pct"` // 100=full price, 80=20% off TVOD
+	IsEnabled     bool      `gorm:"column:is_enabled;not null;default:true" json:"is_enabled"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type PointLog struct {
+	ID           int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID       int64     `gorm:"column:user_id;not null;index" json:"user_id"`
+	ChangeAmount int       `gorm:"column:change_amount;not null" json:"change_amount"`
+	BalanceAfter int       `gorm:"column:balance_after;not null" json:"balance_after"`
+	Action       string    `gorm:"column:action;size:32;not null;index" json:"action"` // checkin | referral | redeem | upgrade_group | unlock_video | order
+	RefID        string    `gorm:"column:ref_id;size:64;not null;default:''" json:"ref_id"`
+	Remark       string    `gorm:"column:remark;size:255;not null;default:''" json:"remark"`
+	CreatedAt    time.Time `gorm:"index" json:"created_at"`
+}
+
+type Actor struct {
+	ID             int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name           string    `gorm:"column:name;size:128;not null;uniqueIndex" json:"name"`
+	EnglishName    string    `gorm:"column:english_name;size:128;not null;default:''" json:"english_name"`
+	Letter         string    `gorm:"column:letter;size:4;not null;default:'';index" json:"letter"`
+	Gender         string    `gorm:"column:gender;size:16;not null;default:''" json:"gender"`
+	Region         string    `gorm:"column:region;size:64;not null;default:'';index" json:"region"`
+	Profession     string    `gorm:"column:profession;size:64;not null;default:'演员';index" json:"profession"`
+	AvatarURL      string    `gorm:"column:avatar_url;size:512;not null;default:''" json:"avatar_url"`
+	Birthday       string    `gorm:"column:birthday;size:32;not null;default:''" json:"birthday"`
+	Biography      string    `gorm:"column:biography;type:text;not null" json:"biography"`
+	TMDBPersonID   int64     `gorm:"column:tmdb_person_id;not null;default:0;index" json:"tmdb_person_id"`
+	Hits           int64     `gorm:"column:hits;not null;default:0" json:"hits"`
+	FavoritesCount int64     `gorm:"column:favorites_count;not null;default:0" json:"favorites_count"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
