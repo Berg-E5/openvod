@@ -105,7 +105,26 @@
 <script>
   const episodeId = {{ episode_id }};
   const episodeKey = "openvod_progress_" + episodeId;
+  const failoverCandidates = {{ failover_eps_json|default:"[]"|safe }};
+  let activeEpisodeId = episodeId;
+  let failoverCursor = 0;
   let art = null;
+
+  function showPlayerNotice(msg) {
+    const tipBanner = document.getElementById('play-tip-banner');
+    if (!tipBanner) return;
+    tipBanner.textContent = msg;
+    tipBanner.classList.remove('hidden');
+  }
+
+  function tryAutoFailover(reason) {
+    if (failoverCursor >= failoverCandidates.length) return false;
+    const next = failoverCandidates[failoverCursor++];
+    showPlayerNotice(`${reason}，正在自动切换至备用线路【${next.source_name}】...`);
+    activeEpisodeId = next.episode_id;
+    setTimeout(() => initPlayer(activeEpisodeId), 600);
+    return true;
+  }
 
   async function loadDanmakuList() {
     try {
@@ -120,13 +139,14 @@
     } catch { return []; }
   }
 
-  async function initPlayer() {
+  async function initPlayer(targetEpId) {
+    const epToLoad = targetEpId || activeEpisodeId;
     const headers = {};
     const tok = window.OpenVODAuth.getToken();
     if (tok) headers.Authorization = 'Bearer ' + tok;
 
     const gate = document.getElementById('vip-gate-overlay');
-    const res = await fetch('/api/v1/public/play/' + episodeId, { headers });
+    const res = await fetch('/api/v1/public/play/' + epToLoad, { headers });
     const json = await res.json();
     if (!res.ok || json.code !== 0) {
       gate.classList.remove('hidden');
@@ -215,10 +235,16 @@
                 });
               }
             });
+            hls.on(Hls.Events.ERROR, (_ev, data) => {
+              if (data && data.fatal) {
+                tryAutoFailover('当前线路流媒体加载异常');
+              }
+            });
             instance.hls = hls;
             instance.on('destroy', () => hls.destroy());
           } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
             video.src = url;
+            video.onerror = () => tryAutoFailover('当前播放源不可用');
           }
         }
       }
