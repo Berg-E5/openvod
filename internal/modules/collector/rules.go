@@ -22,9 +22,11 @@ type CollectRules struct {
 	MinYear        int      `json:"min_year"`        // 0 = disabled
 	RandomHitsMin  int      `json:"random_hits_min"` // 0 = disabled
 	RandomHitsMax  int      `json:"random_hits_max"`
-	DefaultStatus  int16    `json:"default_status"` // 1=published, 0=draft
-	SyncDownloads  bool     `json:"sync_downloads"`
-	PushSecret     string   `json:"push_secret"` // Locoy / Python crawler push API token
+	DefaultStatus      int16    `json:"default_status"` // 1=published, 0=draft
+	SyncDownloads      bool     `json:"sync_downloads"`
+	PushSecret         string   `json:"push_secret"` // Locoy / Python crawler push API token
+	DataOpt            int      `json:"data_opt,omitempty"`             // 0=add+update, 1=add only, 2=update only
+	SkipPosterLocalize bool     `json:"skip_poster_localize,omitempty"` // per-source sync_pic_opt="disable"
 }
 
 func DefaultCollectRules() CollectRules {

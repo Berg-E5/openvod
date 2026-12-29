@@ -149,8 +149,13 @@ func ParseMacCMSPlaylist(playFrom, playURL string) []ParsedLine {
 	return lines
 }
 
-// FetchPage calls a MacCMS-compatible JSON API using the SSRF-protected HTTP client.
+// FetchPage calls a MacCMS-compatible JSON/XML API using the SSRF-protected HTTP client.
 func (s *Service) FetchPage(ctx context.Context, apiURL string, page int, hours int) (*MacCMSResponse, error) {
+	return s.FetchPageWithParam(ctx, apiURL, "", page, hours)
+}
+
+// FetchPageWithParam calls a MacCMS-compatible JSON/XML API appending optional per-source attach_param (e.g. "ct=1").
+func (s *Service) FetchPageWithParam(ctx context.Context, apiURL, attachParam string, page int, hours int) (*MacCMSResponse, error) {
 	u, err := url.Parse(apiURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid collector api_url: %w", err)
@@ -160,6 +165,15 @@ func (s *Service) FetchPage(ctx context.Context, apiURL string, page int, hours 
 	q.Set("pg", strconv.Itoa(page))
 	if hours > 0 {
 		q.Set("h", strconv.Itoa(hours))
+	}
+	if ap := strings.TrimPrefix(strings.TrimSpace(attachParam), "&"); ap != "" {
+		if extra, parseErr := url.ParseQuery(ap); parseErr == nil {
+			for k, vals := range extra {
+				if len(vals) > 0 {
+					q.Set(k, vals[0])
+				}
+			}
+		}
 	}
 	u.RawQuery = q.Encode()
 
@@ -227,8 +241,16 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 			First(&video).Error
 	}
 
+	// Respect per-source MacCMS DataOpt policy: 1=add only (skip existing), 2=update only (skip new)
+	if findErr == gorm.ErrRecordNotFound && rules.DataOpt == 2 {
+		return false, true, nil
+	}
+	if findErr == nil && rules.DataOpt == 1 {
+		return false, true, nil
+	}
+
 	posterURL := strings.TrimSpace(item.VodPic)
-	if s.storage != nil && posterURL != "" {
+	if s.storage != nil && !rules.SkipPosterLocalize && posterURL != "" {
 		if localized, locErr := s.LocalizePoster(ctx, s.storage, posterURL); locErr == nil && localized != "" {
 			posterURL = localized
 		}

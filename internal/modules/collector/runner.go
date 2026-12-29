@@ -63,12 +63,25 @@ func (s *Service) SetHTTPClient(c *http.Client) {
 
 // FetchRemoteCategories fetches ?ac=list from a MacCMS resource API to list remote categories for mapping.
 func (s *Service) FetchRemoteCategories(ctx context.Context, apiURL string) ([]RemoteCategory, error) {
+	return s.FetchRemoteCategoriesWithParam(ctx, apiURL, "")
+}
+
+func (s *Service) FetchRemoteCategoriesWithParam(ctx context.Context, apiURL, attachParam string) ([]RemoteCategory, error) {
 	u, err := url.Parse(apiURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid api_url: %w", err)
 	}
 	q := u.Query()
 	q.Set("ac", "list")
+	if ap := strings.TrimPrefix(strings.TrimSpace(attachParam), "&"); ap != "" {
+		if extra, parseErr := url.ParseQuery(ap); parseErr == nil {
+			for k, vals := range extra {
+				if len(vals) > 0 {
+					q.Set(k, vals[0])
+				}
+			}
+		}
+	}
 	u.RawQuery = q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -243,6 +256,14 @@ func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID
 		startPage = 1
 	}
 	rules := r.svc.LoadGlobalRules(ctx)
+	attachParam := policyString(src.SyncPolicy, "attach_param")
+	filterFrom := policyString(src.SyncPolicy, "filter_from")
+	filterYears := parseAllowedYears(policyString(src.SyncPolicy, "filter_year"))
+	rules.DataOpt = policyInt(src.SyncPolicy, "data_opt")
+	if strings.EqualFold(policyString(src.SyncPolicy, "sync_pic_opt"), "disable") {
+		rules.SkipPosterLocalize = true
+	}
+
 	mappings, _ := r.GetMappings(ctx, src.ID)
 	catMap := make(map[string]int64, len(mappings))
 	for _, m := range mappings {
@@ -278,7 +299,7 @@ func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID
 			}
 		}
 
-		resp, err := r.svc.FetchPage(ctx, src.APIURL, page, hoursWindow)
+		resp, err := r.svc.FetchPageWithParam(ctx, src.APIURL, attachParam, page, hoursWindow)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				finalStatus = "cancelled"
@@ -302,6 +323,21 @@ func (r *Runner) executeJob(ctx context.Context, src domain.CollectSource, logID
 			if !mapped {
 				skippedCnt++
 				continue
+			}
+
+			// MacCMS per-source filter_year allowlist (e.g. "2024,2025,2026")
+			if len(filterYears) > 0 && !filterYears[strings.TrimSpace(item.VodYear)] {
+				skippedCnt++
+				continue
+			}
+
+			// MacCMS per-source filter_from player code allowlist
+			if filterFrom != "" {
+				filterPlaySourcesByCode(&item, filterFrom)
+				if strings.TrimSpace(item.VodPlayFrom) == "" {
+					skippedCnt++
+					continue
+				}
 			}
 
 			// Optional Goja plugin collect.item_transform hook
@@ -446,4 +482,47 @@ func stringifyID(v any) string {
 	default:
 		return ""
 	}
+}
+
+func policyString(m domain.JSONMap, key string) string {
+	if m == nil {
+		return ""
+	}
+	if v, ok := m[key]; ok && v != nil {
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+	return ""
+}
+
+func policyInt(m domain.JSONMap, key string) int {
+	if m == nil {
+		return 0
+	}
+	switch v := m[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(v))
+		return n
+	default:
+		return 0
+	}
+}
+
+func parseAllowedYears(csv string) map[string]bool {
+	csv = strings.TrimSpace(csv)
+	if csv == "" {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, p := range strings.Split(strings.ReplaceAll(csv, "，", ","), ",") {
+		if y := strings.TrimSpace(p); y != "" {
+			out[y] = true
+		}
+	}
+	return out
 }
