@@ -40,7 +40,13 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 
 ### 1. 双模前台渲染与 OLED 影院体验
 - **内置 Pongo2 SSR 模板引擎（站长主力模式）**：零编译上传 `.zip` 主题包热安装、不停机热切换；基于 `theme.json` 自动生成后台可视化外观配置表单并实时生效。
-- **双内置官方主题热换肤**：内置 **Cinema Dark 默认暗夜主题 (`themes/default`)** 与 **Aurora Light 清爽浅色影院 (`themes/aurora-light`)** 两套官方主题，支持后台一键零重启热切换；包含首页轮播推荐、分类多维筛选与分页、影片详情、Artplayer 播放页（多画质/弹幕/跳片头/外挂字幕/故障自动切线/VIP 试看拦截）、**PWA 渐进式安装与移动端底部 App 导航栏**、**缺图 SVG 优雅兜底**及 **登录/注册/邮箱找回密码** 闭环。
+- **5 套内置官方 SSR 主题零重启热换肤**：
+  1. **Cinema Dark (`themes/default`)**：经典 OLED 暗夜影院默认主题；
+  2. **Aurora Light (`themes/aurora-light`)**：清爽浅色现代杂志影院主题；
+  3. **StreamX 巨幕流媒体 (`themes/netflix-stream`)**：曜石黑全幅巨幕推荐位 + 巨号镂空 TOP 10 热播榜 + 横向滑动流媒体轨道；
+  4. **Sakura 樱花二次元追番 (`themes/anime-sakura`)**：浅樱粉晴空蓝二次元视觉 + 顶部追番公告条 + 左推荐右热播双栏首屏 + 圆角快捷磁贴；
+  5. **Classic 经典影视门户 (`themes/classic-portal`)**：高密度经典中文门户双层居中搜索顶栏 + 频道左图右榜双栏信息流。
+  全部内置主题均自带 **主题隔离缓存防冲突 (`?theme=...`)**、**PWA 渐进式安装与移动端底部 App 导航栏**、**缺图 SVG 优雅兜底**及 **登录/注册/邮箱找回密码** 闭环。
 - **会员中心 (`/user`)**：内置登录/注册/邮箱找回密码弹窗、跨端观影续播历史、我的追剧收藏夹、VIP 会员/积分卡密在线兑换与多周期积分升级。
 - **Headless Next.js 15 旗舰前台 (`apps/web-next`)**：完整覆盖首页、片库筛选 `/browse`、完整交互详情页 `/video/[slug]`（收藏/顶踩/多线路/网盘下载/影评/推荐）、多线路防故障切线播放器 `/play/[episodeId]`、排行榜 `/rank`、追番表 `/schedule`、专题 `/topics`、明星库 `/actors`、资讯 `/news`、求片 `/gbook` 与会员中心 `/user` 全量 14 个页面，与 Go SSR 共享同一套 `/api/v1/public/*` 契约。
 

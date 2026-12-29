@@ -6,20 +6,23 @@ import (
 	"testing"
 )
 
-func TestThemeEngineDualThemesAndHotSwitch(t *testing.T) {
+func TestThemeEngineAllFiveOfficialThemes(t *testing.T) {
 	themesDir := filepath.Join("..", "..", "themes")
 	eng, err := NewEngine(themesDir, "default")
 	if err != nil {
 		t.Fatalf("init default theme: %v", err)
 	}
 
+	expectedIDs := []string{"default", "aurora-light", "netflix-stream", "anime-sakura", "classic-portal"}
 	avail := eng.ListAvailable()
 	found := map[string]bool{}
 	for _, m := range avail {
 		found[m.ID] = true
 	}
-	if !found["default"] || !found["aurora-light"] {
-		t.Fatalf("expected both default and aurora-light themes, got %+v", avail)
+	for _, id := range expectedIDs {
+		if !found[id] {
+			t.Fatalf("expected official theme %q in ListAvailable(), got %+v", id, avail)
+		}
 	}
 	if !eng.HasTemplate("pages/home.html") {
 		t.Fatalf("expected pages/home.html to exist")
@@ -28,33 +31,67 @@ func TestThemeEngineDualThemesAndHotSwitch(t *testing.T) {
 		t.Fatalf("path traversal must return false")
 	}
 
-	eng.ApplySettings(map[string]any{"site_title": "测试影院"})
-	htmlDark, err := eng.RenderToString("pages/home.html", map[string]any{
-		"site": map[string]any{"Categories": []any{}},
-		"home": map[string]any{"Featured": []any{}, "Latest": []any{}, "Sections": []any{}},
-	})
-	if err != nil {
-		t.Fatalf("render default home.html: %v", err)
+	sampleVideo := map[string]any{
+		"ID":          1,
+		"Slug":        "demo-film",
+		"Title":       "星际测试",
+		"SubTitle":    "Demo Film",
+		"PosterURL":   "",
+		"BackdropURL": "",
+		"Synopsis":    "一部用于测试全部 5 套主题渲染完整性的示例影片。",
+		"ReleaseYear": 2025,
+		"Region":      "中国大陆",
+		"Remarks":     "4K HDR",
+		"Rating":      9.2,
+		"HitsTotal":   1280,
 	}
-	if !strings.Contains(htmlDark, "测试影院") || !strings.Contains(htmlDark, `rel="manifest"`) {
-		t.Fatalf("rendered default theme missing expected site title or PWA manifest")
+	sampleData := map[string]any{
+		"site": map[string]any{
+			"Categories": []map[string]any{
+				{"ID": 1, "Name": "电影", "Slug": "movies"},
+				{"ID": 2, "Name": "动漫", "Slug": "anime"},
+			},
+		},
+		"home": map[string]any{
+			"Featured": []any{sampleVideo, sampleVideo},
+			"Latest":   []any{sampleVideo},
+			"Hot":      []any{sampleVideo},
+			"Sections": []map[string]any{
+				{
+					"Category": map[string]any{"ID": 1, "Name": "电影", "Slug": "movies"},
+					"Videos":   []any{sampleVideo},
+				},
+			},
+		},
 	}
 
-	// Zero-restart hot-switch to aurora-light
-	if err := eng.SwitchTheme("aurora-light"); err != nil {
-		t.Fatalf("switch to aurora-light: %v", err)
+	markers := map[string]string{
+		"default":        "hero-grid",
+		"aurora-light":   "#2563EB",
+		"netflix-stream": "sx-billboard",
+		"anime-sakura":   "sk-hero-split",
+		"classic-portal": "cp-portal-block",
 	}
-	if eng.ActiveManifest().ID != "aurora-light" {
-		t.Fatalf("expected active aurora-light, got %s", eng.ActiveManifest().ID)
-	}
-	htmlLight, err := eng.RenderToString("pages/home.html", map[string]any{
-		"site": map[string]any{"Categories": []any{}},
-		"home": map[string]any{"Featured": []any{}, "Latest": []any{}, "Sections": []any{}},
-	})
-	if err != nil {
-		t.Fatalf("render aurora-light home.html: %v", err)
-	}
-	if !strings.Contains(htmlLight, "#2563EB") {
-		t.Fatalf("expected aurora-light primary color #2563EB in rendered HTML")
+
+	for _, id := range expectedIDs {
+		if err := eng.SwitchTheme(id); err != nil {
+			t.Fatalf("SwitchTheme(%q): %v", id, err)
+		}
+		if eng.ActiveManifest().ID != id {
+			t.Fatalf("expected active %q, got %q", id, eng.ActiveManifest().ID)
+		}
+		html, err := eng.RenderToString("pages/home.html", sampleData)
+		if err != nil {
+			t.Fatalf("render %q pages/home.html: %v", id, err)
+		}
+		if !strings.Contains(html, markers[id]) {
+			t.Fatalf("theme %q output missing expected layout marker %q", id, markers[id])
+		}
+		if !strings.Contains(html, "9.2") || strings.Contains(html, "9.200000") {
+			t.Fatalf("theme %q rating formatting check failed", id)
+		}
+		if !strings.Contains(html, `rel="manifest"`) || !strings.Contains(html, `class="mobile-tabbar"`) {
+			t.Fatalf("theme %q missing PWA manifest or mobile-tabbar", id)
+		}
 	}
 }
