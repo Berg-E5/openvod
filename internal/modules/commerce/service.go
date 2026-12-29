@@ -10,17 +10,23 @@ import (
 	"time"
 
 	"github.com/Berg-E5/openvod/internal/domain"
+	"github.com/Berg-E5/openvod/internal/plugin"
 	"gorm.io/gorm"
 )
 
 const cardAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 type Service struct {
-	db *gorm.DB
+	db      *gorm.DB
+	plugins *plugin.Manager
 }
 
 func NewService(db *gorm.DB) *Service {
 	return &Service{db: db}
+}
+
+func (s *Service) SetPluginManager(pm *plugin.Manager) {
+	s.plugins = pm
 }
 
 type GenerateCardsInput struct {

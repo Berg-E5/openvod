@@ -37,6 +37,7 @@ type Service struct {
 	jwt        *security.JWTManager
 	cfg        *config.Config
 	configPath string
+	onRegister func(ctx context.Context, inviteCode string, newUserID int64)
 }
 
 func NewService(db *gorm.DB, jwt *security.JWTManager, cfg *config.Config, configPath string) *Service {
@@ -46,6 +47,10 @@ func NewService(db *gorm.DB, jwt *security.JWTManager, cfg *config.Config, confi
 		cfg:        cfg,
 		configPath: configPath,
 	}
+}
+
+func (s *Service) SetOnRegister(fn func(ctx context.Context, inviteCode string, newUserID int64)) {
+	s.onRegister = fn
 }
 
 type LoginRequest struct {
@@ -232,10 +237,11 @@ func (s *Service) GetUserByID(ctx context.Context, id int64) (*domain.User, erro
 }
 
 type RegisterRequest struct {
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Nickname string `json:"nickname"`
-	Password string `json:"password"`
+	Username   string `json:"username"`
+	Email      string `json:"email"`
+	Nickname   string `json:"nickname"`
+	Password   string `json:"password"`
+	InviteCode string `json:"invite_code"`
 }
 
 func (s *Service) Register(ctx context.Context, req RegisterRequest, remoteIP string) (*LoginResponse, error) {
@@ -262,12 +268,16 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest, remoteIP st
 		Nickname:     nick,
 		PasswordHash: string(hash),
 		Role:         "member",
+		InviteCode:   "OV" + strings.ToUpper(randomHex(3)),
 		Status:       1,
 		LastLoginAt:  &now,
 		LastLoginIP:  remoteIP,
 	}
 	if err := s.db.WithContext(ctx).Create(&user).Error; err != nil {
 		return nil, fmt.Errorf("注册失败（用户名或邮箱已存在）: %w", err)
+	}
+	if s.onRegister != nil && strings.TrimSpace(req.InviteCode) != "" {
+		s.onRegister(ctx, req.InviteCode, user.ID)
 	}
 	token, exp, err := s.jwt.Sign(user.ID, user.Username, user.Role)
 	if err != nil {

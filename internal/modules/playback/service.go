@@ -14,7 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
-var ErrVIPRequired = errors.New("该剧集为 VIP 专享内容，请开通会员或兑换卡密后观看")
+var (
+	ErrVIPRequired  = errors.New("该剧集为 VIP 专享内容，请开通会员或兑换卡密后观看")
+	ErrTVODRequired = errors.New("该影片为单部点播付费内容，请在线购买解锁后观看")
+)
 
 type Service struct {
 	db      *gorm.DB
@@ -36,8 +39,9 @@ type PlaybackInfo struct {
 	Mode          string         `json:"mode"` // hls | iframe | mp4
 	URL           string         `json:"url"`
 	IframeURL     string         `json:"iframe_url"`
-	VIPRequired   bool           `json:"vip_required"`
-	PreviewOnly   bool           `json:"preview_only"`
+	VIPRequired    bool           `json:"vip_required"`
+	TVODPriceCents int            `json:"tvod_price_cents"`
+	PreviewOnly    bool           `json:"preview_only"`
 	PreviewSec    int            `json:"preview_sec"`
 	SpriteVTT     string         `json:"sprite_vtt"`
 	IntroEndSec   int            `json:"intro_end_sec"`
@@ -91,7 +95,27 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 
 	previewOnly := false
 	previewSec := 0
-	if ep.IsVIP && !isActiveVIP {
+	if video.TVODPriceCents > 0 {
+		ownsTVOD := false
+		if viewer != nil {
+			if viewer.Role == "super_admin" || viewer.Role == "editor" {
+				ownsTVOD = true
+			} else {
+				var cnt int64
+				_ = s.db.WithContext(ctx).Model(&domain.UserPurchase{}).
+					Where("user_id = ? AND video_id = ?", viewer.ID, video.ID).Count(&cnt).Error
+				ownsTVOD = cnt > 0
+			}
+		}
+		if !ownsTVOD {
+			if ep.PreviewSec > 0 {
+				previewOnly = true
+				previewSec = ep.PreviewSec
+			} else {
+				return nil, ErrTVODRequired
+			}
+		}
+	} else if ep.IsVIP && !isActiveVIP {
 		if ep.PreviewSec > 0 {
 			previewOnly = true
 			previewSec = ep.PreviewSec
@@ -101,10 +125,11 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 	}
 
 	pb := PlaybackInfo{
-		Mode:          "hls",
-		URL:           ep.PlayURL,
-		VIPRequired:   ep.IsVIP,
-		PreviewOnly:   previewOnly,
+		Mode:           "hls",
+		URL:            ep.PlayURL,
+		VIPRequired:    ep.IsVIP,
+		TVODPriceCents: video.TVODPriceCents,
+		PreviewOnly:    previewOnly,
 		PreviewSec:    previewSec,
 		IntroEndSec:   ep.IntroEndSec,
 		OutroStartSec: ep.OutroStartSec,
