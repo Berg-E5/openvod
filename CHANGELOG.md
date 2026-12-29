@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.8.0 (2026-12-29) — 架构模块化解耦、全核心包单测加固、移动端 PWA 体验与容器化发布收官版
+
+面向长期开源维护与高标准生产交付，对后端路由架构、核心测试覆盖、双端前台细节、前端按需拆包与容器自动化发布完成系统性收口打磨：
+
+### 1. 后端路由模块化拆分 & JSON 备份一键恢复闭环
+- **拆分 3,696 行巨石路由文件**：将原 `internal/httpapi/router.go` 无损重构拆分为 8 个高内聚职责文件（`router.go` 核心装配仅 ~240 行，`routes_auth.go`、`routes_public.go`、`routes_admin_catalog.go`、`routes_admin_media.go`、`routes_admin_ecosystem.go`、`routes_admin_editorial.go`、`routes_ssr.go`），极大提升可读性与二次开发效率。
+- **跨方言 JSON 备份一键恢复 (`POST /api/v1/admin/ops/restore`)**：与 v1.6 备份导出形成完整闭环，支持 `super_admin` 上传导出的 JSON 备份包在单事务内幂等增量恢复分类/影片/剧集/下载/专题/明星/资讯/采集配置（自动保护 `is_secret` 密文密钥不被误覆盖），后台「SEO 与运维工具」同步上线「导入 JSON 恢复」入口与二次确认弹窗。
+
+### 2. 全核心模块 0 盲区单元测试补齐（22 个业务包全覆盖）
+- 补齐此前 6 个零测试核心包的自动化单元测试：
+  - `internal/modules/playback/service_test.go`：覆盖多解析线路、M3U8 去广告签名、VIP 试看与全权、分分类 5 维权限矩阵拦截 (`CategoryPopedom`) 与 TVOD 点播解锁。
+  - `internal/theme/engine_test.go`：覆盖 `default` / `aurora-light` 双官方主题扫描、路径穿越防护、热参数注入与零重启热换肤渲染。
+  - `internal/infra/storage/storage_test.go`：覆盖本地磁盘 CRUD、路径穿越拦截及 AWS SigV4 S3/R2 签名与预签名直传 URL 生成。
+  - `internal/modules/watchparty/hub_test.go`：覆盖 WebSocket 一起看房间创建、播放进度实时广播与聊天同步。
+  - `internal/modules/healthcheck/service_test.go` & `internal/modules/search/search_test.go`：覆盖 M3U8 `#EXTM3U` 死链探测与 Meilisearch HTTP 检索客户端。
+  - `internal/infra/database/backup_test.go` & `internal/httpapi/router_test.go`：覆盖跨库 JSON 备份导出/恢复闭环与 RBAC 403 拦截。
+
+### 3. 前台视觉细节打磨、移动端 PWA 底栏 & Headless Next.js 详情/播放页深度升级
+- **双套 SSR 主题细节打磨 (`themes/default` & `themes/aurora-light`)**：
+  - 全部影片评分统一使用 `floatformat:1` 格式化为一位小数（彻底消除 `9.200000`）；年份为 `0` 时自动隐藏冗余分隔符。
+  - 新增矢量缺图兜底端点 `/poster-fallback.svg` 与全局图片 `error` 事件监听，外链失效或无封面影片优雅展示影院占位图。
+  - 新增 **移动端 PWA 底部 App 导航栏**（`<= 768px` 自动启用：首页 / 片库 / 榜单 / 追番 / 我的，适配 `safe-area-inset-bottom` 与双主题毛玻璃质感）。
+- **Headless Next.js 15 详情页与播放页深度补齐**：
+  - 升级 `/video/[slug]`：支持剧照背景头图、评分/类型标签、演职员跳转、收藏与顶/踩交互、多线路 Tab 切换与选集正倒序、网盘提取码一键复制、相关推荐与影评互动区。
+  - 升级 `/play/[episodeId]` 与 `HlsPlayer`：新增线路提示条、多解析接口切换、页面内完整选集/切线列表以及致命解码/网络错误时自动切换同集号备用线路。
+
+### 4. 后台 Vite 按需分包 & GHCR 多架构 Docker 镜像自动发布
+- **管理后台路由级代码分割 (Code Splitting)**：`App.vue` 改用 `defineAsyncComponent` 按业务域按需懒加载，核心入口 JS 体积从 `332 KB`（gzip `104 KB`）骤降至 `160 KB`（gzip `57 KB`），首屏加载体积缩减 ~45%。
+- **Dockerfile 生产加固 + GHCR 多架构自动发布**：[deploy/Dockerfile](deploy/Dockerfile) 采用 `$BUILDPLATFORM` 原生高速交叉编译、非 `root` 用户 (`USER openvod`) 运行并内置 `/api/v1/health` `HEALTHCHECK`；[release.yml](.github/workflows/release.yml) 新增 `linux/amd64` + `linux/arm64` 多架构镜像自动推送至 `ghcr.io/berg-e5/openvod`。
+
+---
+
 ## v1.7.0 (2026-12-29) — 全端生态、双主题热换肤、SMTP 邮件、PWA 与 Prometheus 可观测性版
 
 全面补齐前台生态与企业级运维可观测性最后一块拼图——内置第二套清爽浅色官方主题、Headless Next.js 15 全页面补齐、SMTP 邮箱验证/找回密码、PWA 渐进式桌面安装以及标准 Prometheus `/metrics` 监控：
