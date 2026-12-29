@@ -577,6 +577,31 @@ export interface TOTPSetupInfo {
   enabled: boolean;
 }
 
+export interface SMTPConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  from_name: string;
+  from_email: string;
+  use_tls: boolean;
+  require_verify_on_register: boolean;
+}
+
+export interface MetricsSummary {
+  requests_total: number;
+  avg_latency_ms: number;
+  cache_hits: number;
+  cache_misses: number;
+  cache_hit_rate_pct: number;
+  goroutines: number;
+  mem_alloc_mb: number;
+  uptime_sec: number;
+  dead_links_total: number;
+  transcode_pending: number;
+}
+
 const TOKEN_KEY = 'openvod_admin_token';
 
 export function getToken(): string {
@@ -964,4 +989,15 @@ export const adminApi = {
     apiFetch<AdminUser>('/admin/admins', { method: 'POST', body: JSON.stringify(payload) }),
   updateAdminRole: (id: number, role: string) =>
     apiFetch<AdminUser>(`/admin/admins/${id}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),
+
+  // V1.7: SMTP Mailer & Runtime Prometheus Metrics Summary
+  getMetricsSummary: () => apiFetch<MetricsSummary>('/admin/ops/metrics-summary'),
+  getSMTP: () => apiFetch<{ config: SMTPConfig; has_password: boolean }>('/admin/smtp'),
+  saveSMTP: (cfg: SMTPConfig) =>
+    apiFetch<{ saved: boolean }>('/admin/smtp', { method: 'PUT', body: JSON.stringify(cfg) }),
+  testSMTP: (to_email: string) =>
+    apiFetch<{ sent: boolean; to_email: string }>('/admin/smtp/test', {
+      method: 'POST',
+      body: JSON.stringify({ to_email }),
+    }),
 };

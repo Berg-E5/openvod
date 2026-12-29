@@ -24,6 +24,7 @@ import {
   type HealthReport,
   type MediaAssetItem,
   type MemberGroupItem,
+  type MetricsSummary,
   type OrderItem,
   type PlaySourceItem,
   type PluginState,
@@ -33,6 +34,7 @@ import {
   type SEOTemplates,
   type SetupStatus,
   type SitePopupConfig,
+  type SMTPConfig,
   type StoreAppItem,
   type ThemeManifest,
   type TopicItem,
@@ -288,6 +290,20 @@ export const governance = reactive<GovernanceConfig>({
   sensitive_words: [],
 });
 
+export const smtpConfig = reactive<SMTPConfig>({
+  enabled: false,
+  host: '',
+  port: 465,
+  username: '',
+  password: '',
+  from_name: 'OpenVOD 影院',
+  from_email: '',
+  use_tls: true,
+  require_verify_on_register: false,
+});
+export const smtpHasPassword = ref(false);
+export const metricsSummary = ref<MetricsSummary | null>(null);
+
 export const openReportsCount = computed(() => videoReports.value.filter((r) => r.status === 'open').length);
 export const openGuestbookCount = computed(() => guestbooks.value.filter((g) => g.status === 'open').length);
 export const pendingCommentsCount = computed(() => comments.value.filter((c) => c.status === 0).length);
@@ -336,7 +352,7 @@ export async function loadTabData(tab: TabKey, force = false) {
   try {
     switch (tab) {
       case 'dashboard': {
-        const [d, cTree, cl, sa, th, pl, ord, usrs] = await Promise.all([
+        const [d, cTree, cl, sa, th, pl, ord, usrs, met] = await Promise.all([
           adminApi.getDashboard(),
           adminApi.listCategoryTree(''),
           adminApi.listCollectLogs(),
@@ -345,6 +361,7 @@ export async function loadTabData(tab: TabKey, force = false) {
           adminApi.listPlugins(),
           adminApi.listOrders(),
           adminApi.listUsers('', 0, '', 1),
+          adminApi.getMetricsSummary(),
         ]);
         stats.value = d;
         categoryTree.value = cTree.items ?? [];
@@ -356,6 +373,7 @@ export async function loadTabData(tab: TabKey, force = false) {
         pluginStates.value = pl.items ?? [];
         orders.value = ord.items ?? [];
         userTotal.value = usrs.total ?? 0;
+        metricsSummary.value = met;
         break;
       }
       case 'insights': {
@@ -490,6 +508,11 @@ export async function loadTabData(tab: TabKey, force = false) {
         Object.assign(governance, gov);
         Object.assign(sitePopup, pop);
         friendLinks.value = fls.items ?? [];
+        if (isSuperAdmin.value) {
+          const s = await adminApi.getSMTP();
+          Object.assign(smtpConfig, s.config);
+          smtpHasPassword.value = Boolean(s.has_password);
+        }
         break;
       }
       case 'store': {

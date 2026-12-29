@@ -113,7 +113,7 @@ async function handleLogin() {
           </span>
           <div>
             <strong>OpenVOD CMS</strong>
-            <span class="tag blue" style="margin-left:8px">v1.6</span>
+            <span class="tag blue" style="margin-left:8px">v1.7</span>
           </div>
         </div>
         <h2>现代化开源影视内容管理控制台</h2>

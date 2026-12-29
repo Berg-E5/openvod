@@ -5,9 +5,11 @@ import {
   Database,
   Download,
   ExternalLink,
+  Mail,
   Plus,
   RefreshCw,
   Save,
+  Send,
   Trash2,
   Zap,
 } from 'lucide-vue-next';
@@ -23,6 +25,8 @@ import {
   seoTemplates,
   setupStatus,
   sitePopup,
+  smtpConfig,
+  smtpHasPassword,
   toastError,
   toastSuccess,
   videoReports,
@@ -123,8 +127,37 @@ async function exportBackup(format: 'json' | 'sqlite') {
   }
 }
 
-// --- Operations: UGC Governance, Site Popup, Links & Global Keys ---
-const opsTab = ref<'gov' | 'popup' | 'links' | 'keys'>('gov');
+// --- Operations: UGC Governance, Site Popup, Links, SMTP & Global Keys ---
+const opsTab = ref<'gov' | 'popup' | 'links' | 'smtp' | 'keys'>('gov');
+const testEmailTo = ref('');
+const sendingTestMail = ref(false);
+
+async function saveSMTP() {
+  try {
+    await adminApi.saveSMTP({ ...smtpConfig });
+    smtpConfig.password = '';
+    toastSuccess('SMTP 邮件服务器配置已保存生效！');
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+async function sendTestMail() {
+  if (!testEmailTo.value.trim()) {
+    toastError('请先填写测试收件人邮箱');
+    return;
+  }
+  sendingTestMail.value = true;
+  try {
+    await adminApi.testSMTP(testEmailTo.value.trim());
+    toastSuccess(`测试邮件已成功发送至 ${testEmailTo.value.trim()}`);
+  } catch (err) {
+    toastError(err);
+  } finally {
+    sendingTestMail.value = false;
+  }
+}
 const sensitiveWordsText = ref('');
 watch(
   () => governance.sensitive_words,
@@ -311,6 +344,8 @@ async function saveKeys() {
         <button v-if="isSuperAdmin && setupStatus.db_driver === 'sqlite'" type="button" class="btn secondary" @click="exportBackup('sqlite')"><Database :size="14" /> 导出 SQLite 快照</button>
       </div>
       <div class="toolbar-group">
+        <a href="/metrics" target="_blank" class="btn secondary sm">Prometheus /metrics <ExternalLink :size="12" /></a>
+        <a href="/manifest.json" target="_blank" class="btn secondary sm">PWA Manifest <ExternalLink :size="12" /></a>
         <a href="/sitemap.xml" target="_blank" class="btn secondary sm">Sitemap <ExternalLink :size="12" /></a>
         <a href="/robots.txt" target="_blank" class="btn secondary sm">robots.txt <ExternalLink :size="12" /></a>
       </div>
@@ -349,6 +384,7 @@ async function saveKeys() {
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'gov' }" @click="opsTab = 'gov'">UGC 与安全治理</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'popup' }" @click="opsTab = 'popup'">防失联弹窗</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'links' }" @click="opsTab = 'links'">友情链接</button>
+        <button v-if="isSuperAdmin" type="button" class="seg-tab" :class="{ active: opsTab === 'smtp' }" @click="opsTab = 'smtp'">SMTP 邮件</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'keys' }" @click="opsTab = 'keys'">全局服务密钥</button>
       </div>
     </div>
@@ -422,6 +458,39 @@ async function saveKeys() {
             <tr v-if="!friendLinks.length"><td colspan="5" class="empty-cell">暂无友情链接</td></tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <div v-else-if="opsTab === 'smtp'" class="card">
+      <div class="card-header">
+        <h3 class="card-title"><Mail :size="15" /> SMTP 邮件发信服务（注册验证与邮箱找回密码）</h3>
+        <button type="button" class="btn primary sm" @click="saveSMTP"><Save :size="13" /> 保存 SMTP 配置</button>
+      </div>
+      <div class="card-body">
+        <div class="switch-grid" style="margin-bottom:16px">
+          <BaseSwitch v-model="smtpConfig.enabled" label="启用 SMTP 邮件服务" />
+          <BaseSwitch v-model="smtpConfig.use_tls" label="使用 SSL/TLS 加密连接（465 端口推荐）" />
+          <BaseSwitch v-model="smtpConfig.require_verify_on_register" label="新会员注册强制邮箱验证码校验" />
+        </div>
+        <div class="form-grid" style="margin-bottom:18px">
+          <label class="field">SMTP 服务器地址 <input v-model="smtpConfig.host" placeholder="如 smtp.qq.com / smtp.gmail.com / smtp.resend.com" /></label>
+          <label class="field">SMTP 端口 <input v-model.number="smtpConfig.port" type="number" placeholder="465 或 587" /></label>
+          <label class="field">发信账号 (Username) <input v-model="smtpConfig.username" placeholder="noreply@example.com" /></label>
+          <label class="field">
+            授权码 / 密码 {{ smtpHasPassword ? '（已配置，留空保持不变）' : '' }}
+            <input v-model="smtpConfig.password" type="password" :placeholder="smtpHasPassword ? '••••••••（留空不修改）' : '输入 SMTP 密码或授权码'" />
+          </label>
+          <label class="field">发件人显示名 <input v-model="smtpConfig.from_name" placeholder="OpenVOD 影院" /></label>
+          <label class="field">发件邮箱地址 <input v-model="smtpConfig.from_email" placeholder="留空默认使用发信账号" /></label>
+        </div>
+        <div class="toolbar" style="margin:0">
+          <div class="toolbar-group" style="flex:1">
+            <input v-model="testEmailTo" type="email" placeholder="输入测试收件邮箱（保存配置后点击发信测试连通性）" style="flex:1" />
+          </div>
+          <button type="button" class="btn soft" :disabled="sendingTestMail" @click="sendTestMail">
+            <Send :size="14" /> {{ sendingTestMail ? '发信中...' : '发送测试邮件' }}
+          </button>
+        </div>
       </div>
     </div>
 

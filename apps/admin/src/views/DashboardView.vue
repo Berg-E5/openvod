@@ -22,6 +22,7 @@ import {
   categoryTree,
   collectLogs,
   hotSearches,
+  metricsSummary,
   missingSearches,
   navigate,
   openGuestbookCount,
@@ -163,8 +164,11 @@ const paidOrdersCount = computed(() => orders.value.filter((o) => o.status === '
 
       <section class="card">
         <div class="card-header">
-          <h3 class="card-title"><Cpu :size="16" /> 系统运行环境与引擎状态</h3>
-          <span class="tag" :class="sseConnected ? 'green' : 'amber'">{{ sseConnected ? 'SSE 实时通道在线' : 'SSE 重连中' }}</span>
+          <h3 class="card-title"><Cpu :size="16" /> 系统运行环境与实时指标</h3>
+          <div class="ops">
+            <a href="/metrics" target="_blank" class="btn text sm">/metrics <ExternalLink :size="12" /></a>
+            <span class="tag" :class="sseConnected ? 'green' : 'amber'">{{ sseConnected ? 'SSE 在线' : 'SSE 重连中' }}</span>
+          </div>
         </div>
         <div class="card-body">
           <div class="env-grid">
@@ -174,15 +178,15 @@ const paidOrdersCount = computed(() => orders.value.filter((o) => o.status === '
             </div>
             <div class="env-item">
               <span>缓存与限流驱动</span>
-              <strong><code>{{ stats.cache_mode || 'memory' }}</code></strong>
+              <strong><code>{{ stats.cache_mode || 'memory' }}</code> · 命中率 {{ metricsSummary ? metricsSummary.cache_hit_rate_pct + '%' : '-' }}</strong>
             </div>
             <div class="env-item">
-              <span>全文检索引擎</span>
-              <strong><code>{{ stats.search_mode || 'db' }}</code></strong>
+              <span>HTTP 吞吐与平均耗时</span>
+              <strong class="num">{{ metricsSummary ? `${metricsSummary.requests_total} 次 · ${metricsSummary.avg_latency_ms} ms` : '-' }}</strong>
             </div>
             <div class="env-item">
-              <span>Goja 插件沙箱</span>
-              <strong>{{ enabledPluginsCount }} / {{ pluginStates.length }} 已启用</strong>
+              <span>Go 运行时 / 插件沙箱</span>
+              <strong class="num">{{ metricsSummary ? `${metricsSummary.goroutines} 协程 · ${metricsSummary.mem_alloc_mb} MB` : `${enabledPluginsCount} / ${pluginStates.length} 插件` }}</strong>
             </div>
           </div>
 
