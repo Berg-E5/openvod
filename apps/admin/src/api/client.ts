@@ -1,0 +1,456 @@
+export interface Envelope<T> {
+  code: number;
+  message: string;
+  data: T;
+}
+
+export interface SetupStatus {
+  installed: boolean;
+  site_name: string;
+  admin_path: string;
+  db_driver: string;
+}
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  email: string;
+  nickname: string;
+  role: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  expires_at: number;
+  user: AdminUser;
+}
+
+export interface ThemeSettingField {
+  key: string;
+  label: string;
+  type: 'string' | 'color' | 'number' | 'textarea' | 'boolean';
+  default: unknown;
+}
+
+export interface ThemeManifest {
+  id: string;
+  name: string;
+  version: string;
+  engine: string;
+  author: string;
+  settings_schema: ThemeSettingField[];
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  runtime: string;
+  entry: string;
+  hooks?: string[];
+  permissions?: {
+    http_allowlist?: string[];
+    kv_storage?: boolean;
+    max_exec_ms?: number;
+  };
+}
+
+export interface PluginState {
+  manifest: PluginManifest;
+  is_enabled: boolean;
+  config_values: Record<string, unknown>;
+}
+
+export interface DashboardStats {
+  categories_total: number;
+  videos_total: number;
+  episodes_total: number;
+  media_assets: number;
+  collect_sources: number;
+  comments_total?: number;
+  danmaku_total?: number;
+  unused_cards?: number;
+  cache_mode?: string;
+  search_mode?: string;
+  active_theme?: ThemeManifest;
+  loaded_plugins?: PluginManifest[];
+}
+
+export interface CategoryItem {
+  id: number;
+  parent_id: number;
+  name: string;
+  slug: string;
+  sort_order: number;
+  is_visible: boolean;
+  filter_schema?: Record<string, unknown>;
+}
+
+export interface VideoItem {
+  id: number;
+  category_id: number;
+  category?: CategoryItem;
+  slug: string;
+  title: string;
+  sub_title: string;
+  poster_url: string;
+  backdrop_url: string;
+  synopsis: string;
+  release_year: number;
+  region: string;
+  language: string;
+  genres?: string[];
+  remarks: string;
+  rating: number;
+  status: number;
+  is_featured: boolean;
+  locked_fields?: string[];
+}
+
+export interface PlaySourceItem {
+  id: number;
+  code: string;
+  name: string;
+  source_type: string;
+  parser_config?: Record<string, unknown>;
+  sort_order: number;
+  is_enabled: boolean;
+  remarks: string;
+}
+
+export interface EpisodeItem {
+  id?: number;
+  episode_no: number;
+  title: string;
+  play_url: string;
+  asset_id?: number | null;
+  duration_sec?: number;
+  intro_end_sec?: number;
+  outro_start_sec?: number;
+  is_vip?: boolean;
+  preview_sec?: number;
+  sort_order?: number;
+}
+
+export interface PlayLineGroup {
+  source: PlaySourceItem;
+  episodes: EpisodeItem[];
+}
+
+export interface CollectSourceItem {
+  id: number;
+  name: string;
+  api_url: string;
+  protocol: string;
+  rate_limit_qps: number;
+  cron_expr: string;
+  is_enabled: boolean;
+  last_synced_at?: string;
+}
+
+export interface RemoteCategory {
+  type_id: string;
+  type_name: string;
+}
+
+export interface CollectMappingItem {
+  remote_type_id: string;
+  remote_type_name: string;
+  local_category_id: number;
+}
+
+export interface CollectLogItem {
+  id: number;
+  collect_source_id: number;
+  trigger_type: string;
+  hours_window: number;
+  status: string;
+  current_page: number;
+  total_pages: number;
+  created_count: number;
+  updated_count: number;
+  skipped_count: number;
+  failed_count: number;
+  error_summary: string;
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface MediaAssetItem {
+  id: number;
+  title: string;
+  file_hash: string;
+  storage_driver: string;
+  master_m3u8_key: string;
+  poster_key: string;
+  sprite_vtt_key: string;
+  hls_key_id: string;
+  video_codec: string;
+  audio_codec: string;
+  width: number;
+  height: number;
+  duration_sec: number;
+  file_size: number;
+  transcode_status: number; // 0:uploading 1:queued 2:processing 3:ready 4:failed
+  created_at: string;
+}
+
+export interface TranscodeJobItem {
+  id: number;
+  asset_id: number;
+  preset: string;
+  encrypt_hls: boolean;
+  generate_sprite: boolean;
+  status: string;
+  progress_pct: number;
+  error_message: string;
+  created_at: string;
+}
+
+export interface InitUploadResponse {
+  instant: boolean;
+  mode: 'instant' | 'local_chunk' | 's3_direct';
+  upload_id?: string;
+  upload_url?: string;
+  chunk_size?: number;
+  asset: MediaAssetItem;
+}
+
+export interface CommentItem {
+  id: number;
+  video_id?: number | null;
+  author_name: string;
+  content: string;
+  rating: number;
+  created_at: string;
+}
+
+export interface RedeemCardItem {
+  id: number;
+  code: string;
+  card_type: string;
+  value: number;
+  batch_no: string;
+  used_by?: number | null;
+  used_at?: string | null;
+  created_at: string;
+}
+
+export interface AdSlotItem {
+  slot_key: string;
+  name: string;
+  html_code: string;
+  is_enabled: boolean;
+  updated_at: string;
+}
+
+export interface AuditLogItem {
+  id: number;
+  user_id: number;
+  username: string;
+  action: string;
+  target: string;
+  ip: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface TOTPSetupInfo {
+  secret: string;
+  otpauth_uri: string;
+  enabled: boolean;
+}
+
+const TOKEN_KEY = 'openvod_admin_token';
+
+export function getToken(): string {
+  return localStorage.getItem(TOKEN_KEY) || '';
+}
+
+export function setToken(token: string) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit, auth = true): Promise<T> {
+  const headers: Record<string, string> = {
+    ...((init?.headers as Record<string, string>) || {}),
+  };
+  if (!(init?.body instanceof FormData) && !(init?.body instanceof Blob) && !(init?.body instanceof ArrayBuffer)) {
+    headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+  }
+  if (auth) {
+    const token = getToken();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+  }
+  const res = await fetch(`/api/v1${path}`, { ...init, headers });
+  const body = (await res.json().catch(() => null)) as Envelope<T> | null;
+
+  if (res.status === 401 && auth) {
+    setToken('');
+    throw new Error(body?.message || '登录已失效，请重新登录');
+  }
+  if (!res.ok || !body || body.code !== 0) {
+    throw new Error(body?.message || `HTTP ${res.status}`);
+  }
+  return body.data;
+}
+
+export const adminApi = {
+  // Setup & Auth
+  getSetupStatus: () => apiFetch<SetupStatus>('/setup/status', undefined, false),
+  testDB: (driver: string, dsn: string) =>
+    apiFetch<{ connected: boolean }>('/setup/test-db', { method: 'POST', body: JSON.stringify({ driver, dsn }) }, false),
+  install: (payload: Record<string, string>) =>
+    apiFetch<SetupStatus>('/setup/install', { method: 'POST', body: JSON.stringify(payload) }, false),
+  login: (identifier: string, password: string, totp_code = '') =>
+    apiFetch<LoginResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password, totp_code }) }, false),
+  me: () => apiFetch<AdminUser>('/auth/me'),
+
+  // Dashboard
+  getDashboard: () => apiFetch<DashboardStats>('/admin/dashboard'),
+
+  // Categories
+  listCategories: () => apiFetch<{ items: CategoryItem[] }>('/admin/categories'),
+  createCategory: (payload: Partial<CategoryItem>) =>
+    apiFetch<CategoryItem>('/admin/categories', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteCategory: (id: number) => apiFetch<{ deleted: number }>(`/admin/categories/${id}`, { method: 'DELETE' }),
+
+  // Videos & Episodes
+  listVideos: (q = '', page = 1) =>
+    apiFetch<{ items: VideoItem[]; pagination: { page: number; total: number; total_pages: number } }>(
+      `/admin/videos?q=${encodeURIComponent(q)}&page=${page}&page_size=20`,
+    ),
+  createVideo: (payload: Partial<VideoItem>) =>
+    apiFetch<VideoItem>('/admin/videos', { method: 'POST', body: JSON.stringify(payload) }),
+  updateVideo: (id: number, payload: Record<string, unknown>) =>
+    apiFetch<VideoItem>(`/admin/videos/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteVideo: (id: number) => apiFetch<{ deleted: number }>(`/admin/videos/${id}`, { method: 'DELETE' }),
+  getVideoEpisodes: (videoId: number) =>
+    apiFetch<{ play_lines: PlayLineGroup[] }>(`/admin/videos/${videoId}/episodes`),
+  saveVideoEpisodes: (videoId: number, sourceId: number, episodes: EpisodeItem[]) =>
+    apiFetch<{ saved: boolean }>(`/admin/videos/${videoId}/episodes`, {
+      method: 'PUT',
+      body: JSON.stringify({ source_id: sourceId, episodes }),
+    }),
+
+  // Play Sources
+  listPlaySources: () => apiFetch<{ items: PlaySourceItem[] }>('/admin/play-sources'),
+  createPlaySource: (payload: Partial<PlaySourceItem>) =>
+    apiFetch<PlaySourceItem>('/admin/play-sources', { method: 'POST', body: JSON.stringify(payload) }),
+  deletePlaySource: (id: number) => apiFetch<{ deleted: number }>(`/admin/play-sources/${id}`, { method: 'DELETE' }),
+
+  // MacCMS Collector
+  listCollectSources: () => apiFetch<{ items: CollectSourceItem[] }>('/admin/collect/sources'),
+  createCollectSource: (payload: Partial<CollectSourceItem>) =>
+    apiFetch<CollectSourceItem>('/admin/collect/sources', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteCollectSource: (id: number) =>
+    apiFetch<{ deleted: number }>(`/admin/collect/sources/${id}`, { method: 'DELETE' }),
+  fetchRemoteCategories: (id: number) =>
+    apiFetch<{ items: RemoteCategory[] }>(`/admin/collect/sources/${id}/remote-categories`),
+  getMappings: (id: number) =>
+    apiFetch<{ items: CollectMappingItem[] }>(`/admin/collect/sources/${id}/mappings`),
+  saveMappings: (id: number, mappings: CollectMappingItem[]) =>
+    apiFetch<{ saved: number }>(`/admin/collect/sources/${id}/mappings`, {
+      method: 'PUT',
+      body: JSON.stringify({ mappings }),
+    }),
+  runCollect: (id: number, hours: number) =>
+    apiFetch<CollectLogItem>(`/admin/collect/sources/${id}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ hours }),
+    }),
+  cancelCollect: (logId: number) =>
+    apiFetch<{ cancelled: boolean }>(`/admin/collect/logs/${logId}/cancel`, { method: 'POST' }),
+  listCollectLogs: () => apiFetch<{ items: CollectLogItem[] }>('/admin/collect/logs'),
+
+  // Phase 2: Media Upload & FFmpeg Transcode
+  initUpload: (payload: Record<string, unknown>) =>
+    apiFetch<InitUploadResponse>('/admin/media/upload/init', { method: 'POST', body: JSON.stringify(payload) }),
+  uploadChunk: (uploadId: string, index: number, chunk: Blob) =>
+    apiFetch<{ chunk: number; received: boolean }>(
+      `/admin/media/upload/${encodeURIComponent(uploadId)}/chunk?index=${index}`,
+      { method: 'PUT', body: chunk, headers: { 'Content-Type': 'application/octet-stream' } },
+    ),
+  completeUpload: (uploadId: string, totalChunks: number) =>
+    apiFetch<TranscodeJobItem>('/admin/media/upload/complete', {
+      method: 'POST',
+      body: JSON.stringify({ upload_id: uploadId, total_chunks: totalChunks }),
+    }),
+  listMediaAssets: () => apiFetch<{ items: MediaAssetItem[] }>('/admin/media/assets'),
+  listTranscodeJobs: () => apiFetch<{ items: TranscodeJobItem[] }>('/admin/transcode/jobs'),
+  retranscodeAsset: (id: number, preset: string, encryptHls: boolean, generateSprite: boolean) =>
+    apiFetch<TranscodeJobItem>(`/admin/media/assets/${id}/retranscode`, {
+      method: 'POST',
+      body: JSON.stringify({ preset, encrypt_hls: encryptHls, generate_sprite: generateSprite }),
+    }),
+  deleteMediaAsset: (id: number) => apiFetch<{ deleted: number }>(`/admin/media/assets/${id}`, { method: 'DELETE' }),
+
+  // Phase 3: Themes ZIP Upload & Settings
+  getThemes: () =>
+    apiFetch<{ active?: ThemeManifest; active_settings?: Record<string, unknown>; available: ThemeManifest[] }>(
+      '/admin/themes',
+    ),
+  uploadThemeZip: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch<ThemeManifest>('/admin/themes/upload', { method: 'POST', body: fd });
+  },
+  activateTheme: (id: string) => apiFetch<{ active_theme: string }>(`/admin/themes/${id}/activate`, { method: 'POST' }),
+  saveThemeSettings: (id: string, values: Record<string, unknown>) =>
+    apiFetch<{ settings: Record<string, unknown> }>(`/admin/themes/${id}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(values),
+    }),
+
+  // Phase 3: Plugins Lifecycle
+  listPlugins: () => apiFetch<{ items: PluginState[] }>('/admin/plugins'),
+  uploadPluginZip: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch<PluginManifest>('/admin/plugins/upload', { method: 'POST', body: fd });
+  },
+  togglePlugin: (id: string, enabled: boolean) =>
+    apiFetch<{ id: string; is_enabled: boolean }>(`/admin/plugins/${id}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+  updatePluginConfig: (id: string, cfg: Record<string, unknown>) =>
+    apiFetch<{ saved: boolean }>(`/admin/plugins/${id}/config`, { method: 'PUT', body: JSON.stringify(cfg) }),
+
+  // Phase 3: Comments
+  listComments: () => apiFetch<{ items: CommentItem[] }>('/admin/comments'),
+  deleteComment: (id: number) => apiFetch<{ deleted: number }>(`/admin/comments/${id}`, { method: 'DELETE' }),
+
+  // V1.0 GA: Subtitles, Redeem Cards, Ad Slots, 2FA, Audit Logs
+  uploadSubtitle: (episodeId: number, file: File, lang = 'zh-CN', label = '简体中文') => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('lang', lang);
+    fd.append('label', label);
+    return apiFetch<{ lang: string; label: string; url: string }>(`/admin/episodes/${episodeId}/subtitles`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  listCards: () => apiFetch<{ items: RedeemCardItem[] }>('/admin/cards'),
+  generateCards: (payload: { card_type: string; value: number; count: number; prefix: string }) =>
+    apiFetch<{ items: RedeemCardItem[] }>('/admin/cards/generate', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteCard: (id: number) => apiFetch<{ deleted: number }>(`/admin/cards/${id}`, { method: 'DELETE' }),
+
+  listAds: () => apiFetch<{ items: AdSlotItem[] }>('/admin/ads'),
+  saveAdSlot: (slotKey: string, payload: { name: string; html_code: string; is_enabled: boolean }) =>
+    apiFetch<AdSlotItem>(`/admin/ads/${encodeURIComponent(slotKey)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+
+  setup2FA: () => apiFetch<TOTPSetupInfo>('/admin/security/2fa/setup'),
+  enable2FA: (code: string) =>
+    apiFetch<{ enabled: boolean }>('/admin/security/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) }),
+  disable2FA: (code: string) =>
+    apiFetch<{ enabled: boolean }>('/admin/security/2fa/disable', { method: 'POST', body: JSON.stringify({ code }) }),
+  changePassword: (old_password: string, new_password: string) =>
+    apiFetch<{ updated: boolean }>('/admin/security/password', {
+      method: 'PUT',
+      body: JSON.stringify({ old_password, new_password }),
+    }),
+  listAuditLogs: () => apiFetch<{ items: AuditLogItem[] }>('/admin/audit-logs'),
+};
