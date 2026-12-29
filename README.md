@@ -25,12 +25,12 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 
 ### 与传统影视 CMS 核心对比
 
-| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.1) |
+| 维度 | 传统 PHP 影视 CMS | OpenVOD CMS (v1.2) |
 | :--- | :--- | :--- |
 | **部署与资源占用** | 依赖 PHP-FPM + Nginx + 扩展配置 | **无 CGO 单二进制**（内嵌 Vue 3 管理后台）或 Docker Compose 一键编排，2C2G 轻松高并发 |
-| **剧集数据模型** | 超长字符串拼接（`第1集$url#第2集$url`） | **31 张规范化表**：独立剧集表支持单集 VIP、单部 TVOD 点播、试看秒数、片头跳过、多字幕轨与周更排期 |
-| **视频源与迁移生态** | 偏重外链采集 | **双源统一 + 应用商店**：兼容 MacCMS JSON/XML 采集 + 自有 FFmpeg ABR 托管 + **商店一键安装苹果CMS无损迁移器 & TVBox 源接口** |
-| **前台与留存体验** | 仅传统服务端模板 | **双模前台**：内置 Pongo2 SSR（含 **WebSocket 一起看放映厅**、周更追番表、精选专题影单、Schema.org JSON-LD）+ Next.js 15 |
+| **剧集与下载模型** | 超长字符串拼接（`vod_play_url` / `vod_down_url`） | **36 张规范化表**：独立剧集表 + 独立网盘下载表，支持单集 VIP、单部 TVOD、片头跳过、多字幕轨与批量运维 |
+| **采集与迁移生态** | 采集过滤/替换/断点续采/火车头接口 | **全能力对标 + 架构升级**：过滤词、广告替换、二次更新白名单、断点续采、随机初始热度、火车头推送 API + **商店一键安装苹果CMS无损迁移器 & TVBox 源接口** |
+| **前台与 SEO 矩阵** | 资讯、明星、求片、友链、防失联弹窗 | **全部内置 + 现代升级**：资讯 `/news`、明星库 `/actors`、求片板 `/gbook`、追番表 `/schedule`、专题 `/topics`、**WebSocket 一起看 `/party`**、多解析切换、报错反馈、友链与弹窗、分片 Sitemap & JSON-LD |
 | **插件与后台安全** | 装盗版插件易留 Webshell、默认后台路径易扫爆 | **Goja JS 隔离沙箱 + 官方插件商店**（权限分级 + 域名白名单 + 超时熔断）+ 生产无默认密码 + 随机后台路径 + 2FA |
 
 ---
@@ -43,13 +43,11 @@ OpenVOD 从零采用 **Go 模块化单体 + 独立转码 Worker** 架构重新�
 - **会员中心 (`/user`)**：内置登录/注册弹窗、跨端观影续播历史、我的追剧收藏夹、VIP 会员/积分卡密在线兑换。
 - **Headless Next.js 15 旗舰前台 (`apps/web-next`)**：内置 `hls.js` 播放器、弹幕发送条与全站搜索筛选页 `/browse`，与内置 SSR 共享同一套 `/api/v1/public/*` ViewModel 契约。
 
-### 2. MacCMS 智能采集引擎（JSON & XML）
-- 原生兼容全网苹果CMS **JSON 与 XML** 标准接口规范（`?ac=list`、`?ac=detail`）。
-- 支持后台一键拉取远端分类并可视化绑定本地分类，未绑定分类自动跳过。
-- **多级指纹去重与多线路自动聚合**：自动清理标题噪声词，按标准化片名 + 年份 + 分类合并同一影片的多条播放线路。
-- **人工精修字段锁 (`locked_fields`)**：后台手工修改过的海报、简介、备注自动加锁，后续定时采集绝不覆盖。
-- **海报本地化转存 & 外链 M3U8 去广告清洗代理**：内置 SSRF 安全校验的海报转存器与 `#EXT-X-DISCONTINUITY` 切片广告清洗代理。
-- 内置定时增量调度器（支持 `@hourly`、`@daily`、`@every 30m`）与实时采集日志/取消任务。
+### 2. MacCMS 级智能采集引擎（JSON / XML + 治理规则 + 火车头推送）
+- 原生兼容全网苹果CMS **JSON 与 XML** 标准接口规范（`?ac=list`、`?ac=detail`），支持远端分类可视化绑定与**断点续采 (`start_page` / `last_cursor`)**。
+- **采集治理与内容净化**：过滤词黑名单（拦截预告片/花絮/垃圾片）、文本广告替换规则（`旧词=新词` 自动剥离水印和赌博域名）、二次更新白名单（保护人工精修海报与简介）、冷启动随机初始点击量、入库状态选择（直接发布/草稿审核）以及**网盘/磁力下载地址自动同步**。
+- **火车头 (Locoy) / Python 爬虫外部推送入库**：内置密钥保护的 `POST /api/v1/public/collect/push` 接口，同时兼容 JSON 与表单格式。
+- **多级指纹去重、人工精修字段锁 (`locked_fields`)、海报本地化转存 & 外链 M3U8 去广告清洗代理**。
 
 ### 3. 自有片源托管与 FFmpeg ABR 加密切片流水线
 - **浏览器端 SHA-256 秒传 + 5MB 分片上传 + S3/R2 预签名直传**：零依赖实现 AWS SigV4 存储驱动，通吃本地磁盘、Cloudflare R2、MinIO、AWS S3、阿里云 OSS 与腾讯云 COS。
@@ -67,11 +65,11 @@ OpenVOD 内置基于 Goja JS 沙箱权限模型的**官方应用商店**，保�
 - **IndexNow / Bing SEO 自动推送 (`seo-indexnow-push`)**：影片发布自动提交搜索引擎加速收录。
 - **运维告警推送 (`webhook-notifier`)**：监听死链巡检、订单收款、转码完成事件，实时推送至 Telegram / 飞书 / 钉钉群机器人。
 
-### 5. 站长效率、高留存互动与全链路商业化
-- **站长效率套件**：内置 **TMDB 中文一键刮削**（自动拉取高清海报/背景图/演员/评分并加字段锁）、**工业级 SEO**（`/robots.txt`、5000 条/片分片 `/sitemap.xml`、详情页 Schema.org `Movie`/`TVSeries` JSON-LD）、**8 协程并发片源死链巡检**与**全站热搜 / 0 结果缺片洞察**。
-- **高留存观影体验**：**WebSocket 多人“一起看”放映厅 (`/party/{code}`)**（进度/暂停/倍速实时同步 + 聊天室）、**周一至周日追番追剧日历 (`/schedule`)** 与 **编辑精选专题影单 (`/topics`)**。
+### 5. 站长效率、SEO 内容矩阵与全链路商业化
+- **站长运维与容灾**：影片列表**批量操作**（批量上下架/改分类/推荐/全集 VIP/随机点击量/删除）、**多解析接口备用切换**、**播放页一键报错反馈工单**、**网盘/磁力资源下载区**（夸克/百度/阿里/磁力 + 提取码一键复制）、**TMDB 中文一键刮削**与 **8 协程并发死链巡检**。
+- **SEO 与高留存内容矩阵**：独立**影视资讯 / 解说文章 (`/news`)**、**明星 / 导演作品聚合库 (`/actors`)**、**公开求片留言板 (`/gbook`)**、**WebSocket 一起看放映厅 (`/party/{code}`)**、**追番周更日历 (`/schedule`)**、**编辑精选专题 (`/topics`)**、**页脚友情链接**、**首页防失联弹窗公告**，以及 `/robots.txt`、5000 条/片分片 `/sitemap.xml` 与 Schema.org `Movie`/`TVSeries`/`NewsArticle` JSON-LD。
 - **商业化与裂变闭环**：在线订单系统（支持易支付 MD5 校验、Stripe HMAC-SHA256 Webhook 及后台确认）、**单部付费点播 (TVOD)**、VIP 试看拦截、卡密批量生成与原子核销、可视化广告位、**每日连签积分阶梯奖励**与**邀请好友裂变送 VIP**。
-- **高并发与安全防线**：PostgreSQL 16 / MySQL 8 / SQLite 3 三端原生支持、内存 / Redis 7 双模缓存限流、Meilisearch 毫秒级检索、生产模式强制 Web 安装向导、随机隐藏后台、管理员 **RFC 6238 TOTP 2FA** 与操作审计日志。
+- **高并发与安全防线**：PostgreSQL 16 / MySQL 8 / SQLite 3 三端原生支持（36 张规范化表）、内存 / Redis 7 双模缓存限流、Meilisearch 毫秒级检索、生产模式强制 Web 安装向导、随机隐藏后台、管理员 **RFC 6238 TOTP 2FA** 与操作审计日志。
 
 ---
 
@@ -197,7 +195,7 @@ openvod/
 │   └── transcoder/             # 独立 FFmpeg 转码切片 Worker 节点
 ├── internal/
 │   ├── config/                 # YAML + 环境变量配置加载
-│   ├── domain/                 # 31 张核心表跨方言 GORM 模型
+│   ├── domain/                 # 36 张核心表跨方言 GORM 模型
 │   ├── httpapi/                # Chi 路由网关、SEO、插件扩展路由与 SSE/WebSocket
 │   ├── infra/                  # 数据库(PG/MySQL/SQLite)、缓存(Memory/Redis)、存储(Local/S3)、安全(JWT/TOTP/SSRF/限流)
 │   ├── modules/                # 领域模块: catalog / playback / collector / media / scraper / seo / healthcheck / migrator / watchparty / identity / community / commerce / search
