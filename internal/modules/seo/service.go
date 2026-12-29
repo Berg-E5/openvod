@@ -89,6 +89,7 @@ func (s *Service) SitemapPagesXML(ctx context.Context, baseURL string) ([]byte, 
 	nowStr := time.Now().Format("2006-01-02")
 	urls := []urlEntry{
 		{Loc: base + "/", LastMod: nowStr, ChangeFreq: "hourly", Priority: "1.0"},
+		{Loc: base + "/rank", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.9"},
 		{Loc: base + "/schedule", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.8"},
 		{Loc: base + "/topics", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.8"},
 		{Loc: base + "/news", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.8"},

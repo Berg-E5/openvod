@@ -216,9 +216,16 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 	}
 
 	var video domain.Video
-	findErr := s.db.WithContext(ctx).
-		Where("normalized_title = ? AND release_year = ? AND category_id = ?", normTitle, year, localCategoryID).
-		First(&video).Error
+	var findErr error = gorm.ErrRecordNotFound
+	// Douban ID takes priority over title+year matching (MacCMS advanced dedup best practice)
+	if doubanID != "" {
+		findErr = s.db.WithContext(ctx).Where("douban_id = ?", doubanID).First(&video).Error
+	}
+	if findErr == gorm.ErrRecordNotFound {
+		findErr = s.db.WithContext(ctx).
+			Where("normalized_title = ? AND release_year = ? AND category_id = ?", normTitle, year, localCategoryID).
+			First(&video).Error
+	}
 
 	posterURL := strings.TrimSpace(item.VodPic)
 	if s.storage != nil && posterURL != "" {
@@ -243,6 +250,7 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 			Slug:            slug,
 			Title:           strings.TrimSpace(item.VodName),
 			NormalizedTitle: normTitle,
+			Letter:          initialLetter(item.VodName),
 			SubTitle:        strings.TrimSpace(item.VodSub),
 			PosterURL:       posterURL,
 			Synopsis:        strings.TrimSpace(item.VodContent),
@@ -364,4 +372,20 @@ func splitCSV(raw string) domain.StringSlice {
 		}
 	}
 	return out
+}
+
+func initialLetter(title string) string {
+	for _, r := range strings.TrimSpace(title) {
+		if r >= 'a' && r <= 'z' {
+			return string(unicode.ToUpper(r))
+		}
+		if r >= 'A' && r <= 'Z' {
+			return string(r)
+		}
+		if unicode.IsDigit(r) {
+			return "#"
+		}
+		break
+	}
+	return ""
 }
