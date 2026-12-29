@@ -1,0 +1,38 @@
+{% extends "layouts/base.html" %}
+
+{% block title %}{{ article.Title }} - 影视资讯 - {{ theme_settings.site_title }}{% endblock %}
+
+{% block head %}
+{% if json_ld %}
+<script type="application/ld+json">{{ json_ld|safe }}</script>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+  <article class="panel-box article-view">
+    <a href="/news" class="meta">← 返回资讯列表</a>
+    <div style="margin-top:12px"><span class="badge">{{ article.Category }}</span></div>
+    <h1 style="margin:10px 0 8px">{{ article.Title }}</h1>
+    <p class="meta">作者：{{ article.Author }} · 阅读：{{ article.Hits }}</p>
+    {% if article.CoverURL %}
+      <img class="article-banner" src="{{ article.CoverURL }}" alt="{{ article.Title }}" />
+    {% endif %}
+    <div class="article-content">{{ article.ContentHTML|safe }}</div>
+  </article>
+
+  {% if related_video %}
+  <section class="section" style="margin-top:26px">
+    <h2>本文关联影片</h2>
+    <div class="vod-grid">
+      <a class="vod-card" href="/video/{{ related_video.Slug }}">
+        <div class="poster-wrap">
+          <img src="{{ related_video.PosterURL }}" alt="{{ related_video.Title }}" loading="lazy" />
+          <span class="tag">{{ related_video.Remarks|default:"HD" }}</span>
+        </div>
+        <h3>{{ related_video.Title }}</h3>
+        <p class="meta">{{ related_video.ReleaseYear }} · {{ related_video.Region }}</p>
+      </a>
+    </div>
+  </section>
+  {% endif %}
+{% endblock %}

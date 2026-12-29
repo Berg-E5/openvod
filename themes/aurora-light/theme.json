@@ -1,0 +1,13 @@
+{
+  "id": "aurora-light",
+  "name": "Aurora Light 清爽浅色影院",
+  "version": "1.0.0",
+  "engine": "pongo2",
+  "author": "OpenVOD Team",
+  "settings_schema": [
+    { "key": "site_title", "label": "站点标题", "type": "string", "default": "OpenVOD 影院" },
+    { "key": "primary_color", "label": "主题主色", "type": "color", "default": "#2563EB" },
+    { "key": "hero_limit", "label": "首页轮播数量", "type": "number", "default": 6 },
+    { "key": "footer_notice", "label": "页脚声明", "type": "textarea", "default": "OpenVOD 开源影视 CMS — Aurora Light 清爽浅色官方主题 · 支持零重启热切换与 PWA" }
+  ]
+}

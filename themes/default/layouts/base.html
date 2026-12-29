@@ -9,6 +9,10 @@
   {% if seo_meta and seo_meta.Title %}<meta property="og:title" content="{{ seo_meta.Title }}" />{% endif %}
   {% if seo_meta and seo_meta.Description %}<meta property="og:description" content="{{ seo_meta.Description }}" />{% endif %}
   {% if seo_meta and seo_meta.Image %}<meta property="og:image" content="{{ seo_meta.Image }}" />{% endif %}
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/pwa-icon.svg" />
+  <meta name="theme-color" content="#0f1024" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="stylesheet" href="/theme-assets/style.css" />
   <style>:root { --brand: {{ theme_settings.primary_color|default:"#E11D48" }}; }</style>
   {% block head %}{% endblock %}
@@ -96,64 +100,122 @@
   </script>
   {% endif %}
 
-  <!-- Member Login / Register Modal -->
+  <!-- Member Login / Register / Reset Password Modal -->
   <div id="member-auth-modal" class="modal-mask hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
     <div class="modal-card">
       <div class="modal-head">
         <h2 id="auth-modal-title">会员登录</h2>
         <button id="close-auth-btn" type="button" class="icon-close" aria-label="关闭">✕</button>
       </div>
-      <div class="auth-tabs">
+      <div class="auth-tabs auth-tabs-3">
         <button type="button" id="tab-login" class="active">登录</button>
-        <button type="button" id="tab-register">注册新账号</button>
+        <button type="button" id="tab-register">注册</button>
+        <button type="button" id="tab-reset">找回密码</button>
       </div>
       <div id="auth-error" class="auth-alert hidden"></div>
+      <div id="auth-success" class="auth-alert success hidden"></div>
       <form id="member-auth-form" class="auth-form">
-        <input id="auth-username" type="text" placeholder="用户名（至少 3 位）" required />
-        <input id="auth-email" type="email" placeholder="邮箱（选填）" class="hidden" />
+        <input id="auth-username" type="text" placeholder="用户名或邮箱" required />
+        <input id="auth-email" type="email" placeholder="邮箱（用于接收验证码）" class="hidden" />
+        <div id="auth-code-row" class="code-row hidden">
+          <input id="auth-email-code" type="text" maxlength="6" placeholder="6 位邮箱验证码（开启验证时必填）" />
+          <button type="button" id="send-code-btn" class="code-btn">获取验证码</button>
+        </div>
         <input id="auth-invite" type="text" placeholder="好友邀请码（选填）" class="hidden" />
         <input id="auth-password" type="password" placeholder="密码（至少 6 位）" required />
-        <button type="submit" class="cta-btn full">立即提交</button>
+        <button type="submit" id="auth-submit-btn" class="cta-btn full">立即登录</button>
       </form>
     </div>
   </div>
 
   <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
+
     window.OpenVODAuth = (function () {
       const KEY = 'openvod_member_token';
       const getToken = () => localStorage.getItem(KEY) || '';
       const setToken = (t) => t ? localStorage.setItem(KEY, t) : localStorage.removeItem(KEY);
       let mode = 'login';
+      let codeCooldown = 0;
+      let codeTimer = null;
 
       const modal = document.getElementById('member-auth-modal');
       const errEl = document.getElementById('auth-error');
+      const okEl = document.getElementById('auth-success');
+      const userInput = document.getElementById('auth-username');
       const emailInput = document.getElementById('auth-email');
+      const codeRow = document.getElementById('auth-code-row');
+      const codeInput = document.getElementById('auth-email-code');
+      const sendCodeBtn = document.getElementById('send-code-btn');
       const inviteInput = document.getElementById('auth-invite');
+      const pwdInput = document.getElementById('auth-password');
+      const submitBtn = document.getElementById('auth-submit-btn');
       const titleEl = document.getElementById('auth-modal-title');
       const tabLogin = document.getElementById('tab-login');
       const tabReg = document.getElementById('tab-register');
+      const tabReset = document.getElementById('tab-reset');
 
       const refFromUrl = new URLSearchParams(window.location.search).get('ref');
       if (refFromUrl) {
         localStorage.setItem('openvod_ref_code', refFromUrl);
       }
 
+      function clearAlerts() {
+        errEl.classList.add('hidden');
+        okEl.classList.add('hidden');
+      }
+
       function setMode(m) {
         mode = m;
-        errEl.classList.add('hidden');
+        clearAlerts();
+        [tabLogin, tabReg, tabReset].forEach((b) => b.classList.remove('active'));
         if (m === 'register') {
           titleEl.textContent = '注册会员';
+          userInput.classList.remove('hidden');
+          userInput.required = true;
+          userInput.placeholder = '用户名（至少 3 位）';
           emailInput.classList.remove('hidden');
+          emailInput.required = false;
+          emailInput.placeholder = '邮箱（选填，若开启邮箱验证则必填）';
+          codeRow.classList.remove('hidden');
+          codeInput.required = false;
+          codeInput.placeholder = '6 位邮箱验证码（选填）';
           inviteInput.classList.remove('hidden');
           if (!inviteInput.value) inviteInput.value = localStorage.getItem('openvod_ref_code') || '';
+          pwdInput.placeholder = '设置登录密码（至少 6 位）';
+          submitBtn.textContent = '立即注册';
           tabReg.classList.add('active');
-          tabLogin.classList.remove('active');
+        } else if (m === 'reset') {
+          titleEl.textContent = '邮箱找回密码';
+          userInput.classList.add('hidden');
+          userInput.required = false;
+          emailInput.classList.remove('hidden');
+          emailInput.required = true;
+          emailInput.placeholder = '输入注册时绑定的邮箱';
+          codeRow.classList.remove('hidden');
+          codeInput.required = true;
+          codeInput.placeholder = '输入 6 位邮箱验证码';
+          inviteInput.classList.add('hidden');
+          pwdInput.placeholder = '设置新密码（至少 6 位）';
+          submitBtn.textContent = '重置密码';
+          tabReset.classList.add('active');
         } else {
           titleEl.textContent = '会员登录';
+          userInput.classList.remove('hidden');
+          userInput.required = true;
+          userInput.placeholder = '用户名或邮箱';
           emailInput.classList.add('hidden');
+          emailInput.required = false;
+          codeRow.classList.add('hidden');
+          codeInput.required = false;
           inviteInput.classList.add('hidden');
+          pwdInput.placeholder = '密码（至少 6 位）';
+          submitBtn.textContent = '立即登录';
           tabLogin.classList.add('active');
-          tabReg.classList.remove('active');
         }
       }
 
@@ -197,17 +259,77 @@
       modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
       tabLogin.addEventListener('click', () => setMode('login'));
       tabReg.addEventListener('click', () => setMode('register'));
+      tabReset.addEventListener('click', () => setMode('reset'));
+
+      sendCodeBtn.addEventListener('click', async () => {
+        if (codeCooldown > 0) return;
+        clearAlerts();
+        const email = emailInput.value.trim();
+        if (!email || !email.includes('@')) {
+          errEl.textContent = '请先输入有效的邮箱地址';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        sendCodeBtn.disabled = true;
+        try {
+          const purpose = mode === 'reset' ? 'reset_password' : 'register';
+          const r = await fetch('/api/v1/auth/send-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, purpose })
+          });
+          const j = await r.json();
+          if (!r.ok || j.code !== 0) throw new Error(j.message || '验证码发送失败');
+          okEl.textContent = '验证码已发送至您的邮箱，10 分钟内有效';
+          okEl.classList.remove('hidden');
+          codeCooldown = 60;
+          sendCodeBtn.textContent = codeCooldown + 's';
+          clearInterval(codeTimer);
+          codeTimer = setInterval(() => {
+            codeCooldown--;
+            if (codeCooldown <= 0) {
+              clearInterval(codeTimer);
+              sendCodeBtn.disabled = false;
+              sendCodeBtn.textContent = '获取验证码';
+            } else {
+              sendCodeBtn.textContent = codeCooldown + 's';
+            }
+          }, 1000);
+        } catch (err) {
+          sendCodeBtn.disabled = false;
+          errEl.textContent = err.message || '发送失败';
+          errEl.classList.remove('hidden');
+        }
+      });
 
       document.getElementById('member-auth-form').addEventListener('submit', async (e) => {
         e.preventDefault();
-        errEl.classList.add('hidden');
-        const username = document.getElementById('auth-username').value.trim();
+        clearAlerts();
+        const username = userInput.value.trim();
         const email = emailInput.value.trim();
+        const email_code = codeInput.value.trim();
         const invite_code = inviteInput.value.trim();
-        const password = document.getElementById('auth-password').value;
-        const endpoint = mode === 'register' ? '/api/v1/auth/register' : '/api/v1/auth/login';
-        const payload = mode === 'register' ? { username, email, password, invite_code } : { identifier: username, password };
+        const password = pwdInput.value;
         try {
+          if (mode === 'reset') {
+            const r = await fetch('/api/v1/auth/reset-password', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email, code: email_code, new_password: password })
+            });
+            const j = await r.json();
+            if (!r.ok || j.code !== 0) throw new Error(j.message || '密码重置失败');
+            setMode('login');
+            userInput.value = email;
+            pwdInput.value = '';
+            okEl.textContent = '密码重置成功，请使用新密码登录';
+            okEl.classList.remove('hidden');
+            return;
+          }
+          const endpoint = mode === 'register' ? '/api/v1/auth/register' : '/api/v1/auth/login';
+          const payload = mode === 'register'
+            ? { username, email, email_code, password, invite_code }
+            : { identifier: username, password };
           const r = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
