@@ -1,0 +1,46 @@
+{
+  "apps": [
+    {
+      "id": "tvbox-source",
+      "name": "TVBox / 影视仓兼容源接口",
+      "version": "1.1.0",
+      "category": "syndication",
+      "author": "OpenVOD Official",
+      "description": "一键开启标准 TVBox / 影视仓 / 苹果CMS 兼容 JSON 源接口 (/ext/tvbox-source/vod)，支持分类筛选、关键词搜索、分页列表与多线路剧集详情输出，并可选配置防盗链 Access Token。",
+      "tags": ["TVBox", "影视仓", "多端分发", "零入侵"],
+      "official": true,
+      "endpoint": "/ext/tvbox-source/vod"
+    },
+    {
+      "id": "maccms-v10-migrator",
+      "name": "苹果CMS v10 一键无损迁移器",
+      "version": "1.1.0",
+      "category": "migration",
+      "author": "OpenVOD Official",
+      "description": "支持直连苹果CMS v10 MySQL (mac_type/mac_vod/mac_user) 或导入离线 JSON 导出包，自动将 $$$/#/$ 拼接文本拆解为规范化多线路剧集表，支持 Dry-Run 演练预览。",
+      "tags": ["苹果CMS", "MacCMS v10", "数据迁移", "无损导入"],
+      "official": true,
+      "endpoint": "/api/v1/admin/plugins/maccms-v10-migrator/call/run"
+    },
+    {
+      "id": "seo-indexnow-push",
+      "name": "IndexNow / Bing / 百度 SEO 自动推送",
+      "version": "1.1.0",
+      "category": "seo",
+      "author": "OpenVOD Official",
+      "description": "在影片发布或更新后自动向 IndexNow / Bing 推送详情页链接，加速搜索引擎秒级收录。",
+      "tags": ["SEO", "IndexNow", "Bing", "收录加速"],
+      "official": true
+    },
+    {
+      "id": "webhook-notifier",
+      "name": "运维告警推送 (Telegram / 飞书 / 钉钉)",
+      "version": "1.1.0",
+      "category": "notification",
+      "author": "OpenVOD Official",
+      "description": "监听死链巡检告警 (health.dead_link)、订单收款通知 (order.paid) 与转码完成事件 (transcode.completed)，实时推送至 Telegram、飞书或钉钉群机器人。",
+      "tags": ["Telegram", "飞书", "钉钉", "死链告警", "收款通知"],
+      "official": true
+    }
+  ]
+}

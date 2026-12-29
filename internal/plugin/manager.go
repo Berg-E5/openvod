@@ -32,20 +32,53 @@ type Manifest struct {
 	Version     string          `json:"version"`
 	Runtime     string          `json:"runtime"` // goja_js
 	Entry       string          `json:"entry"`
+	Description string          `json:"description,omitempty"`
+	Category    string          `json:"category,omitempty"`
+	Author      string          `json:"author,omitempty"`
 	Hooks       []string        `json:"hooks"`
 	Permissions PermissionsSpec `json:"permissions"`
 }
 
 type PermissionsSpec struct {
-	HTTPAllowlist []string `json:"http_allowlist"`
-	KVStorage     bool     `json:"kv_storage"`
-	MaxExecMS     int      `json:"max_exec_ms"`
+	HTTPAllowlist   []string `json:"http_allowlist"`
+	KVStorage       bool     `json:"kv_storage"`
+	CatalogRead     bool     `json:"catalog_read"`
+	PublicRoutes    bool     `json:"public_routes"`
+	AdminRoutes     bool     `json:"admin_routes"`
+	MigrationDriver bool     `json:"migration_driver"`
+	MaxExecMS       int      `json:"max_exec_ms"`
 }
 
 type PluginState struct {
 	Manifest     Manifest       `json:"manifest"`
 	IsEnabled    bool           `json:"is_enabled"`
 	ConfigValues map[string]any `json:"config_values"`
+}
+
+// HostBridges exposes optional permission-gated host capabilities to Goja plugins.
+type HostBridges struct {
+	ListCategories func(ctx context.Context) ([]map[string]any, error)
+	ListVideos     func(ctx context.Context, opts map[string]any) (map[string]any, error)
+	GetVideoDetail func(ctx context.Context, id int64) (map[string]any, error)
+	ImportMacCMS   func(ctx context.Context, opts map[string]any) (map[string]any, error)
+}
+
+type RouteRequest struct {
+	Method string            `json:"method"`
+	Path   string            `json:"path"`
+	Query  map[string]string `json:"query"`
+	Body   map[string]any    `json:"body"`
+}
+
+type RouteResponse struct {
+	Status      int
+	ContentType string
+	Body        any
+}
+
+type registeredRoute struct {
+	Public  bool
+	Handler goja.Callable
 }
 
 type loadedPlugin struct {
@@ -55,15 +88,18 @@ type loadedPlugin struct {
 	config   map[string]any
 	vm       *goja.Runtime
 	handlers map[string][]goja.Callable
+	routes   map[string]registeredRoute // "GET /vod" -> handler
 }
 
 type Manager struct {
 	mu         sync.RWMutex
 	pluginsDir string
+	storeDir   string
 	db         *gorm.DB
-	plugins    map[string]*loadedPlugin // currently enabled VMs
-	catalog    map[string]Manifest      // all discovered plugins on disk
-	dirs       map[string]string        // id -> directory
+	bridges    HostBridges
+	plugins    map[string]*loadedPlugin
+	catalog    map[string]Manifest
+	dirs       map[string]string
 	httpClient *http.Client
 	logger     *slog.Logger
 }
@@ -74,6 +110,7 @@ func NewManager(pluginsDir string, db *gorm.DB, logger *slog.Logger) *Manager {
 	}
 	return &Manager{
 		pluginsDir: pluginsDir,
+		storeDir:   "./store",
 		db:         db,
 		plugins:    make(map[string]*loadedPlugin),
 		catalog:    make(map[string]Manifest),
@@ -83,7 +120,18 @@ func NewManager(pluginsDir string, db *gorm.DB, logger *slog.Logger) *Manager {
 	}
 }
 
-// LoadAll scans pluginsDir, syncs metadata with the plugins DB table, and activates enabled plugins.
+func (m *Manager) SetStoreDir(dir string) {
+	if dir != "" {
+		m.storeDir = dir
+	}
+}
+
+func (m *Manager) SetHostBridges(b HostBridges) {
+	m.mu.Lock()
+	m.bridges = b
+	m.mu.Unlock()
+}
+
 func (m *Manager) LoadAll() error {
 	entries, err := os.ReadDir(m.pluginsDir)
 	if err != nil {
@@ -186,6 +234,7 @@ func (m *Manager) LoadPlugin(dir string, cfg map[string]any) error {
 		config:   cfg,
 		vm:       goja.New(),
 		handlers: make(map[string][]goja.Callable),
+		routes:   make(map[string]registeredRoute),
 	}
 
 	m.injectSandboxAPI(lp)
@@ -209,7 +258,6 @@ func (m *Manager) LoadPlugin(dir string, cfg map[string]any) error {
 	return nil
 }
 
-// SetEnabled hot-enables or hot-unloads a Goja plugin without server restart.
 func (m *Manager) SetEnabled(ctx context.Context, pluginID string, enabled bool) error {
 	m.mu.RLock()
 	dir, exists := m.dirs[pluginID]
@@ -260,7 +308,92 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, cfg map[str
 	return nil
 }
 
-// InstallFromZip extracts a Goja plugin archive with zip-slip protection and registers it.
+func (m *Manager) UninstallPlugin(ctx context.Context, pluginID string) error {
+	if !safePluginIDRe.MatchString(pluginID) {
+		return errors.New("invalid plugin id")
+	}
+	m.mu.Lock()
+	dir := m.dirs[pluginID]
+	delete(m.plugins, pluginID)
+	delete(m.catalog, pluginID)
+	delete(m.dirs, pluginID)
+	m.mu.Unlock()
+
+	if m.db != nil {
+		_ = m.db.WithContext(ctx).Where("plugin_id = ?", pluginID).Delete(&domain.PluginKV{}).Error
+		_ = m.db.WithContext(ctx).Delete(&domain.PluginRecord{}, "id = ?", pluginID).Error
+	}
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+	return nil
+}
+
+// InvokeRoute executes a plugin-registered HTTP route handler inside its isolated Goja VM.
+func (m *Manager) InvokeRoute(_ context.Context, pluginID string, isPublicCall bool, req RouteRequest) (*RouteResponse, error) {
+	m.mu.RLock()
+	lp, ok := m.plugins[pluginID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("plugin %q not loaded or disabled", pluginID)
+	}
+
+	routeKey := strings.ToUpper(req.Method) + " /" + strings.TrimPrefix(req.Path, "/")
+	lp.mu.Lock()
+	defer lp.mu.Unlock()
+
+	reg, exists := lp.routes[routeKey]
+	if !exists {
+		return nil, fmt.Errorf("plugin %q route %q not found", pluginID, routeKey)
+	}
+	if isPublicCall && (!reg.Public || !lp.manifest.Permissions.PublicRoutes) {
+		return nil, errors.New("route is admin-only")
+	}
+	if !isPublicCall && !lp.manifest.Permissions.AdminRoutes && !reg.Public {
+		return nil, errors.New("plugin does not declare admin_routes permission")
+	}
+
+	timeout := time.Duration(lp.manifest.Permissions.MaxExecMS) * time.Millisecond
+	if timeout < time.Second {
+		timeout = 2 * time.Second
+	}
+	timer := time.AfterFunc(timeout, func() {
+		lp.vm.Interrupt("plugin route timeout")
+	})
+	resVal, err := reg.Handler(goja.Undefined(), lp.vm.ToValue(map[string]any{
+		"method": req.Method,
+		"path":   req.Path,
+		"query":  req.Query,
+		"body":   req.Body,
+	}))
+	timer.Stop()
+	lp.vm.ClearInterrupt()
+	if err != nil {
+		return nil, fmt.Errorf("plugin route error: %w", err)
+	}
+
+	resp := &RouteResponse{Status: http.StatusOK, ContentType: "application/json; charset=utf-8"}
+	if resVal == nil || goja.IsUndefined(resVal) || goja.IsNull(resVal) {
+		resp.Body = map[string]any{"ok": true}
+		return resp, nil
+	}
+	exported := resVal.Export()
+	if rm, ok := exported.(map[string]any); ok {
+		if st, ok := rm["_status"].(int64); ok && st >= 100 && st < 600 {
+			resp.Status = int(st)
+		}
+		if ct, ok := rm["_content_type"].(string); ok && ct != "" {
+			resp.ContentType = ct
+		}
+		if body, hasBody := rm["_body"]; hasBody {
+			resp.Body = body
+			return resp, nil
+		}
+	}
+	resp.Body = exported
+	return resp, nil
+}
+
 func (m *Manager) InstallFromZip(ctx context.Context, r io.ReaderAt, size int64) (*Manifest, error) {
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
@@ -378,7 +511,6 @@ func (m *Manager) injectSandboxAPI(lp *loadedPlugin) {
 		if _, allowed := allowHosts[strings.ToLower(u.Hostname())]; !allowed {
 			return map[string]any{"status": 0, "error": "host not in plugin http_allowlist: " + u.Hostname()}
 		}
-
 		var bodyReader io.Reader
 		if opts != nil {
 			if bodyStr, ok := opts["body"].(string); ok {
@@ -404,10 +536,7 @@ func (m *Manager) injectSandboxAPI(lp *loadedPlugin) {
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return map[string]any{
-			"status": resp.StatusCode,
-			"body":   string(b),
-		}
+		return map[string]any{"status": resp.StatusCode, "body": string(b)}
 	}
 
 	kvObj := map[string]any{
@@ -441,16 +570,75 @@ func (m *Manager) injectSandboxAPI(lp *loadedPlugin) {
 		},
 	}
 
+	catalogObj := map[string]any{
+		"categories": func() any {
+			if !lp.manifest.Permissions.CatalogRead || m.bridges.ListCategories == nil {
+				return []any{}
+			}
+			res, err := m.bridges.ListCategories(context.Background())
+			if err != nil {
+				return []any{}
+			}
+			return res
+		},
+		"listVideos": func(opts map[string]any) any {
+			if !lp.manifest.Permissions.CatalogRead || m.bridges.ListVideos == nil {
+				return map[string]any{"items": []any{}, "total": 0}
+			}
+			res, err := m.bridges.ListVideos(context.Background(), opts)
+			if err != nil {
+				return map[string]any{"error": err.Error()}
+			}
+			return res
+		},
+		"getVideoDetail": func(id int64) any {
+			if !lp.manifest.Permissions.CatalogRead || m.bridges.GetVideoDetail == nil {
+				return nil
+			}
+			res, err := m.bridges.GetVideoDetail(context.Background(), id)
+			if err != nil {
+				return nil
+			}
+			return res
+		},
+	}
+
+	migratorObj := map[string]any{
+		"importMacCMSv10": func(opts map[string]any) any {
+			if !lp.manifest.Permissions.MigrationDriver || m.bridges.ImportMacCMS == nil {
+				return map[string]any{"error": "plugin lacks migration_driver permission"}
+			}
+			res, err := m.bridges.ImportMacCMS(context.Background(), opts)
+			if err != nil {
+				return map[string]any{"error": err.Error()}
+			}
+			return res
+		},
+	}
+
+	registerRoute := func(method, path string, isPublic bool, cb goja.Value) {
+		if fn, ok := goja.AssertFunction(cb); ok {
+			key := strings.ToUpper(strings.TrimSpace(method)) + " /" + strings.TrimPrefix(strings.TrimSpace(path), "/")
+			lp.routes[key] = registeredRoute{Public: isPublic, Handler: fn}
+		}
+	}
+
 	openvodObj := map[string]any{
 		"on": func(hookName string, cb goja.Value) {
 			if fn, ok := goja.AssertFunction(cb); ok {
 				lp.handlers[hookName] = append(lp.handlers[hookName], fn)
 			}
 		},
-		"config": func() map[string]any {
-			return lp.config
+		"route": func(method, path string, cb goja.Value) {
+			registerRoute(method, path, true, cb)
 		},
-		"kv": kvObj,
+		"adminRoute": func(method, path string, cb goja.Value) {
+			registerRoute(method, path, false, cb)
+		},
+		"config": func() map[string]any { return lp.config },
+		"kv":     kvObj,
+		"catalog": catalogObj,
+		"migrator": migratorObj,
 		"log": map[string]any{
 			"info": func(msg string) { m.logger.Info("[plugin] "+msg, "plugin_id", lp.manifest.ID) },
 			"warn": func(msg string) { m.logger.Warn("[plugin] "+msg, "plugin_id", lp.manifest.ID) },

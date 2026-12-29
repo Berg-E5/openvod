@@ -1,0 +1,20 @@
+{
+  "id": "seo-indexnow-push",
+  "name": "IndexNow / Bing / 百度 SEO 自动推送",
+  "version": "1.1.0",
+  "runtime": "goja_js",
+  "entry": "main.js",
+  "category": "seo",
+  "author": "OpenVOD Official",
+  "description": "影片发布后自动向 IndexNow / Bing 提交 URL 加速收录",
+  "hooks": ["video.after_publish"],
+  "permissions": {
+    "http_allowlist": ["api.indexnow.org", "www.bing.com", "data.zz.baidu.com"],
+    "kv_storage": true,
+    "catalog_read": false,
+    "public_routes": false,
+    "admin_routes": false,
+    "migration_driver": false,
+    "max_exec_ms": 3000
+  }
+}

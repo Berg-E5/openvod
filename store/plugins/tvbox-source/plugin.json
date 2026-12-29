@@ -1,0 +1,20 @@
+{
+  "id": "tvbox-source",
+  "name": "TVBox / 影视仓兼容源接口",
+  "version": "1.1.0",
+  "runtime": "goja_js",
+  "entry": "main.js",
+  "category": "syndication",
+  "author": "OpenVOD Official",
+  "description": "暴露标准 TVBox / 影视仓兼容 JSON 接口 (/ext/tvbox-source/vod)",
+  "hooks": [],
+  "permissions": {
+    "http_allowlist": [],
+    "kv_storage": true,
+    "catalog_read": true,
+    "public_routes": true,
+    "admin_routes": false,
+    "migration_driver": false,
+    "max_exec_ms": 3000
+  }
+}
