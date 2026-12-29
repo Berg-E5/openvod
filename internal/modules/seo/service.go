@@ -91,6 +91,9 @@ func (s *Service) SitemapPagesXML(ctx context.Context, baseURL string) ([]byte, 
 		{Loc: base + "/", LastMod: nowStr, ChangeFreq: "hourly", Priority: "1.0"},
 		{Loc: base + "/schedule", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.8"},
 		{Loc: base + "/topics", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.8"},
+		{Loc: base + "/news", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.8"},
+		{Loc: base + "/actors", LastMod: nowStr, ChangeFreq: "weekly", Priority: "0.7"},
+		{Loc: base + "/gbook", LastMod: nowStr, ChangeFreq: "daily", Priority: "0.6"},
 	}
 
 	var cats []domain.Category
@@ -103,6 +106,12 @@ func (s *Service) SitemapPagesXML(ctx context.Context, baseURL string) ([]byte, 
 	_ = s.db.WithContext(ctx).Where("is_visible = ?", true).Find(&topics).Error
 	for _, t := range topics {
 		urls = append(urls, urlEntry{Loc: base + "/topic/" + t.Slug, LastMod: t.UpdatedAt.Format("2006-01-02"), ChangeFreq: "weekly", Priority: "0.7"})
+	}
+
+	var articles []domain.Article
+	_ = s.db.WithContext(ctx).Where("status = 1").Order("published_at DESC").Limit(500).Find(&articles).Error
+	for _, a := range articles {
+		urls = append(urls, urlEntry{Loc: base + "/news/" + a.Slug, LastMod: a.UpdatedAt.Format("2006-01-02"), ChangeFreq: "weekly", Priority: "0.7"})
 	}
 
 	out, err := xml.MarshalIndent(urlSet{Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9", URLs: urls}, "", "  ")
@@ -185,6 +194,26 @@ func VideoJSONLD(baseURL string, detail *catalog.VideoDetailView) string {
 			acts = append(acts, map[string]string{"@type": "Person", "name": a})
 		}
 		doc["actor"] = acts
+	}
+	b, _ := json.Marshal(doc)
+	return string(b)
+}
+
+// ArticleJSONLD builds Schema.org NewsArticle JSON-LD for movie news/review SEO articles.
+func ArticleJSONLD(baseURL string, art *domain.Article) string {
+	if art == nil {
+		return ""
+	}
+	doc := map[string]any{
+		"@context":      "https://schema.org",
+		"@type":         "NewsArticle",
+		"headline":      art.Title,
+		"description":   art.Summary,
+		"url":           strings.TrimRight(baseURL, "/") + "/news/" + art.Slug,
+		"image":         art.CoverURL,
+		"datePublished": art.PublishedAt.Format(time.RFC3339),
+		"dateModified":  art.UpdatedAt.Format(time.RFC3339),
+		"author":        map[string]string{"@type": "Person", "name": art.Author},
 	}
 	b, _ := json.Marshal(doc)
 	return string(b)

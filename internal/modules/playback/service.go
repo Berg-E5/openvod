@@ -36,17 +36,18 @@ func NewService(db *gorm.DB, store storage.Driver, signer *security.URLSigner, p
 }
 
 type PlaybackInfo struct {
-	Mode          string         `json:"mode"` // hls | iframe | mp4
-	URL           string         `json:"url"`
-	IframeURL     string         `json:"iframe_url"`
-	VIPRequired    bool           `json:"vip_required"`
-	TVODPriceCents int            `json:"tvod_price_cents"`
-	PreviewOnly    bool           `json:"preview_only"`
-	PreviewSec    int            `json:"preview_sec"`
-	SpriteVTT     string         `json:"sprite_vtt"`
-	IntroEndSec   int            `json:"intro_end_sec"`
-	OutroStartSec int            `json:"outro_start_sec"`
-	Subtitles     domain.JSONMap `json:"subtitles"`
+	Mode            string         `json:"mode"` // hls | iframe | mp4
+	URL             string         `json:"url"`
+	IframeURL       string         `json:"iframe_url"`
+	FallbackParsers []string       `json:"fallback_parsers,omitempty"`
+	VIPRequired     bool           `json:"vip_required"`
+	TVODPriceCents  int            `json:"tvod_price_cents"`
+	PreviewOnly     bool           `json:"preview_only"`
+	PreviewSec      int            `json:"preview_sec"`
+	SpriteVTT       string         `json:"sprite_vtt"`
+	IntroEndSec     int            `json:"intro_end_sec"`
+	OutroStartSec   int            `json:"outro_start_sec"`
+	Subtitles       domain.JSONMap `json:"subtitles"`
 }
 
 type PlayManifest struct {
@@ -151,6 +152,19 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 			pb.IframeURL = parser + ep.PlayURL
 		} else {
 			pb.IframeURL = ep.PlayURL
+		}
+		if rawList, ok := ep.Source.ParserConfig["fallback_parsers"].([]any); ok {
+			for _, item := range rawList {
+				if p, ok := item.(string); ok && p != "" {
+					pb.FallbackParsers = append(pb.FallbackParsers, p+ep.PlayURL)
+				}
+			}
+		} else if rawStrs, ok := ep.Source.ParserConfig["fallback_parsers"].([]string); ok {
+			for _, p := range rawStrs {
+				if p != "" {
+					pb.FallbackParsers = append(pb.FallbackParsers, p+ep.PlayURL)
+				}
+			}
 		}
 		pb.URL = ""
 	default:

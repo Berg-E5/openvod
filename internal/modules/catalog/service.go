@@ -72,9 +72,10 @@ type PlayLineGroup struct {
 }
 
 type VideoDetailView struct {
-	Video      domain.Video    `json:"video"`
-	PlayLines  []PlayLineGroup `json:"play_lines"`
-	Related    []domain.Video  `json:"related"`
+	Video     domain.Video           `json:"video"`
+	PlayLines []PlayLineGroup        `json:"play_lines"`
+	Downloads []domain.VideoDownload `json:"downloads"`
+	Related   []domain.Video         `json:"related"`
 }
 
 func (s *Service) Bootstrap(ctx context.Context, siteName string) (*BootstrapView, error) {
@@ -282,6 +283,12 @@ func (s *Service) GetVideoDetail(ctx context.Context, slug string) (*VideoDetail
 		lines = append(lines, *groupMap[id])
 	}
 
+	var downloads []domain.VideoDownload
+	_ = s.db.WithContext(ctx).
+		Where("video_id = ?", video.ID).
+		Order("sort_order ASC, id ASC").
+		Find(&downloads).Error
+
 	var related []domain.Video
 	_ = s.db.WithContext(ctx).
 		Where("status = ? AND category_id = ? AND id <> ?", domain.VideoStatusPublished, video.CategoryID, video.ID).
@@ -290,6 +297,7 @@ func (s *Service) GetVideoDetail(ctx context.Context, slug string) (*VideoDetail
 	return &VideoDetailView{
 		Video:     video,
 		PlayLines: lines,
+		Downloads: downloads,
 		Related:   related,
 	}, nil
 }
