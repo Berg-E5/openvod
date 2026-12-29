@@ -31,6 +31,18 @@ func (s *Service) UpdateMemberGroup(ctx context.Context, id int64, patch *domain
 	if patch.UpgradePoints >= 0 {
 		g.UpgradePoints = patch.UpgradePoints
 	}
+	if patch.PointsDay >= 0 {
+		g.PointsDay = patch.PointsDay
+	}
+	if patch.PointsWeek >= 0 {
+		g.PointsWeek = patch.PointsWeek
+	}
+	if patch.PointsMonth >= 0 {
+		g.PointsMonth = patch.PointsMonth
+	}
+	if patch.PointsYear >= 0 {
+		g.PointsYear = patch.PointsYear
+	}
 	if patch.ValidDays >= 0 {
 		g.ValidDays = patch.ValidDays
 	}
@@ -42,6 +54,9 @@ func (s *Service) UpdateMemberGroup(ctx context.Context, id int64, patch *domain
 	}
 	if patch.DiscountPct >= 10 && patch.DiscountPct <= 100 {
 		g.DiscountPct = patch.DiscountPct
+	}
+	if patch.CategoryPopedom != nil {
+		g.CategoryPopedom = patch.CategoryPopedom
 	}
 	g.IsEnabled = patch.IsEnabled
 	g.UpdatedAt = time.Now()
@@ -120,23 +135,54 @@ type UpgradeGroupResult struct {
 	VIPExpireAt time.Time `json:"vip_expire_at"`
 }
 
-// UpgradeGroupWithPoints lets members spend earned points (from check-ins & referrals) to self-upgrade to a VIP group.
+// UpgradeGroupWithPoints lets members spend earned points to upgrade using default (monthly) cycle.
 func (s *Service) UpgradeGroupWithPoints(ctx context.Context, userID, groupID int64) (*UpgradeGroupResult, error) {
+	return s.UpgradeGroupWithPointsCycle(ctx, userID, groupID, "month")
+}
+
+// UpgradeGroupWithPointsCycle mirrors MacCMS group_points_day/week/month/year multi-cycle point upgrade.
+func (s *Service) UpgradeGroupWithPointsCycle(ctx context.Context, userID, groupID int64, cycle string) (*UpgradeGroupResult, error) {
 	var out UpgradeGroupResult
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var group domain.MemberGroup
 		if err := tx.First(&group, groupID).Error; err != nil {
 			return errors.New("目标会员组不存在")
 		}
-		if !group.IsEnabled || group.UpgradePoints <= 0 {
-			return errors.New("该会员组不支持积分自助兑换")
+		if !group.IsEnabled {
+			return errors.New("该会员组已禁用")
+		}
+		cost := group.UpgradePoints
+		days := group.ValidDays
+		if days <= 0 {
+			days = 30
+		}
+		switch strings.ToLower(strings.TrimSpace(cycle)) {
+		case "day":
+			if group.PointsDay > 0 {
+				cost, days = group.PointsDay, 1
+			}
+		case "week":
+			if group.PointsWeek > 0 {
+				cost, days = group.PointsWeek, 7
+			}
+		case "month":
+			if group.PointsMonth > 0 {
+				cost, days = group.PointsMonth, 30
+			}
+		case "year":
+			if group.PointsYear > 0 {
+				cost, days = group.PointsYear, 365
+			}
+		}
+		if cost <= 0 {
+			return errors.New("该会员组不支持当前周期的积分自助兑换")
 		}
 		var user domain.User
 		if err := tx.First(&user, userID).Error; err != nil {
 			return err
 		}
-		if user.Points < group.UpgradePoints {
-			return fmt.Errorf("积分不足（当前 %d，需要 %d 积分）", user.Points, group.UpgradePoints)
+		if user.Points < cost {
+			return fmt.Errorf("积分不足（当前 %d，需要 %d 积分）", user.Points, cost)
 		}
 
 		now := time.Now()
@@ -144,12 +190,8 @@ func (s *Service) UpgradeGroupWithPoints(ctx context.Context, userID, groupID in
 		if user.VIPExpireAt != nil && user.VIPExpireAt.After(now) {
 			base = *user.VIPExpireAt
 		}
-		days := group.ValidDays
-		if days <= 0 {
-			days = 30
-		}
 		newExp := base.Add(time.Duration(days) * 24 * time.Hour)
-		newBalance := user.Points - group.UpgradePoints
+		newBalance := user.Points - cost
 
 		if err := tx.Model(&user).Updates(map[string]any{
 			"group_id":      group.ID,
@@ -160,10 +202,10 @@ func (s *Service) UpgradeGroupWithPoints(ctx context.Context, userID, groupID in
 			return err
 		}
 
-		recordPointLog(tx, userID, -group.UpgradePoints, newBalance, "upgrade_group", group.Code, fmt.Sprintf("积分兑换 %s (%d天)", group.Name, days))
+		recordPointLog(tx, userID, -cost, newBalance, "upgrade_group", group.Code, fmt.Sprintf("积分兑换 %s (%d天)", group.Name, days))
 		out = UpgradeGroupResult{
 			GroupName:   group.Name,
-			PointsSpent: group.UpgradePoints,
+			PointsSpent: cost,
 			Balance:     newBalance,
 			VIPExpireAt: newExp,
 		}

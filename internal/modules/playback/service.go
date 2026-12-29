@@ -40,6 +40,7 @@ type PlaybackInfo struct {
 	URL             string         `json:"url"`
 	IframeURL       string         `json:"iframe_url"`
 	FallbackParsers []string       `json:"fallback_parsers,omitempty"`
+	PlayTip         string         `json:"play_tip,omitempty"`
 	PointsPlay      int            `json:"points_play"`
 	AdFree          bool           `json:"ad_free"`
 	VIPRequired     bool           `json:"vip_required"`
@@ -90,6 +91,8 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 	isActiveVIP := false
 	groupTrysee := 60
 	adFree := false
+	var activeGroup domain.MemberGroup
+	hasGroup := false
 	if viewer != nil {
 		if viewer.Role == "super_admin" || viewer.Role == "editor" {
 			isActiveVIP = true
@@ -99,6 +102,8 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 			if viewer.GroupID > 0 {
 				var grp domain.MemberGroup
 				if err := s.db.WithContext(ctx).First(&grp, viewer.GroupID).Error; err == nil {
+					activeGroup = grp
+					hasGroup = true
 					if grp.CanWatchVIP && vipValid {
 						isActiveVIP = true
 					}
@@ -117,8 +122,27 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 		}
 	} else {
 		var guest domain.MemberGroup
-		if err := s.db.WithContext(ctx).Where("code = ?", "guest").First(&guest).Error; err == nil && guest.TryseeSec > 0 {
-			groupTrysee = guest.TryseeSec
+		if err := s.db.WithContext(ctx).Where("code = ?", "guest").First(&guest).Error; err == nil {
+			activeGroup = guest
+			hasGroup = true
+			if guest.TryseeSec > 0 {
+				groupTrysee = guest.TryseeSec
+			}
+		}
+	}
+
+	// Enforce MacCMS-style per-category Popedom (play / trysee) if explicitly configured on the member group
+	catPlayBlocked := false
+	catTryseeAllowed := false
+	if hasGroup && !isActiveVIP && len(activeGroup.CategoryPopedom) > 0 {
+		catKey := fmt.Sprintf("%d", video.CategoryID)
+		if rawPerm, ok := activeGroup.CategoryPopedom[catKey].(map[string]any); ok {
+			if playOK, exists := rawPerm["play"].(bool); exists && !playOK {
+				catPlayBlocked = true
+			}
+			if tryOK, exists := rawPerm["trysee"].(bool); exists && tryOK {
+				catTryseeAllowed = true
+			}
 		}
 	}
 
@@ -144,9 +168,9 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 				return nil, ErrTVODRequired
 			}
 		}
-	} else if ep.IsVIP && !isActiveVIP {
+	} else if (ep.IsVIP || catPlayBlocked) && !isActiveVIP {
 		effPreview := ep.PreviewSec
-		if effPreview == 0 && groupTrysee > 0 {
+		if effPreview == 0 && (groupTrysee > 0 && (!catPlayBlocked || catTryseeAllowed)) {
 			effPreview = groupTrysee
 		}
 		if effPreview > 0 {
@@ -157,9 +181,11 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 		}
 	}
 
+	playTip, _ := ep.Source.ParserConfig["tip"].(string)
 	pb := PlaybackInfo{
 		Mode:            "hls",
 		URL:             ep.PlayURL,
+		PlayTip:         playTip,
 		PointsPlay:      video.PointsPlay,
 		AdFree:          adFree,
 		VIPRequired:     ep.IsVIP,
