@@ -4,19 +4,25 @@ import {
   CheckCircle2,
   Copy,
   KeyRound,
+  Plus,
   Save,
   Settings,
   Shield,
   Store,
   Trash2,
   Upload,
+  UserCog,
 } from 'lucide-vue-next';
 import { adminApi, type MigrationReport, type PluginState, type StoreAppItem } from '../api/client';
 import {
   activeTab,
   activeTheme,
+  adminAccounts,
   auditLogs,
   availableThemes,
+  confirmAction,
+  currentUser,
+  isSuperAdmin,
   load2FASetup,
   navigate,
   originURL,
@@ -54,7 +60,7 @@ async function installApp(app: StoreAppItem) {
 }
 
 async function uninstallPlugin(id: string) {
-  if (!confirm(`确认卸载插件 ${id}？`)) return;
+  if (!(await confirmAction({ title: '卸载 Goja 插件', message: `确认卸载插件「${id}」？卸载后其路由与钩子将立即停用。`, danger: true, confirmText: '确认卸载' }))) return;
   try {
     await adminApi.uninstallPlugin(id);
     toastSuccess(`插件 ${id} 已卸载`);
@@ -162,9 +168,31 @@ async function saveThemeConfig() {
   }
 }
 
-// --- Security 2FA & Password ---
+// --- Security 2FA, Password & Multi-Admin RBAC ---
 const pwdForm = reactive({ old_password: '', new_password: '' });
 const totpVerifyCode = ref('');
+const newAdminForm = reactive({ username: '', email: '', nickname: '', password: '', role: 'editor' });
+
+async function createAdminAcc() {
+  try {
+    const u = await adminApi.createAdmin({ ...newAdminForm });
+    Object.assign(newAdminForm, { username: '', email: '', nickname: '', password: '', role: 'editor' });
+    toastSuccess(`后台管理员「${u.username}」(${u.role}) 创建成功！`);
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+async function changeAdminRole(id: number, role: string) {
+  try {
+    const u = await adminApi.updateAdminRole(id, role);
+    toastSuccess(`账号「${u.username}」角色已更新为 ${role}`);
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  }
+}
 
 async function changePassword() {
   try {
@@ -387,7 +415,7 @@ async function disable2FA() {
         </form>
       </div>
 
-      <div class="card">
+      <div v-if="isSuperAdmin" class="card">
         <div class="card-header">
           <h3 class="card-title"><Shield :size="15" /> TOTP 双因素认证 (2FA)</h3>
           <span v-if="totpInfo" class="tag" :class="totpInfo.enabled ? 'green' : 'amber'">{{ totpInfo.enabled ? '已开启保护' : '未开启' }}</span>
@@ -404,7 +432,54 @@ async function disable2FA() {
       </div>
     </div>
 
-    <div class="card">
+    <!-- V1.6: Multi-Admin Accounts & RBAC Role Assignment (super_admin only) -->
+    <div v-if="isSuperAdmin" class="card" style="margin-bottom:18px">
+      <div class="card-header">
+        <h3 class="card-title"><UserCog :size="15" /> 多管理员账号与 RBAC 角色授权</h3>
+        <span style="font-size:12px;color:var(--text-muted)"><code>super_admin</code> 全权限 · <code>editor</code> 内容/采集/审核权限（屏蔽备份、密钥、财务核销与 2FA）</span>
+      </div>
+      <div class="card-body">
+        <form class="toolbar" style="margin-bottom:14px" @submit.prevent="createAdminAcc">
+          <div class="toolbar-group" style="flex:1">
+            <input v-model="newAdminForm.username" placeholder="新管理员账号" required style="width:140px" />
+            <input v-model="newAdminForm.nickname" placeholder="显示昵称" style="width:130px" />
+            <input v-model="newAdminForm.password" type="password" placeholder="初始密码（至少8位）" required minlength="8" style="width:170px" />
+            <select v-model="newAdminForm.role" style="width:150px">
+              <option value="editor">内容编辑 (editor)</option>
+              <option value="super_admin">超级管理员 (super_admin)</option>
+            </select>
+          </div>
+          <button type="submit" class="btn primary sm"><Plus :size="14" /> 添加管理员</button>
+        </form>
+        <div style="overflow-x:auto">
+          <table class="data-table">
+            <thead><tr><th>ID</th><th>账号</th><th>昵称 / 邮箱</th><th>当前角色</th><th style="width:200px">调整角色</th></tr></thead>
+            <tbody>
+              <tr v-for="adm in adminAccounts" :key="adm.id">
+                <td><code>#{{ adm.id }}</code></td>
+                <td><strong>{{ adm.username }}</strong> <span v-if="adm.id === currentUser?.id" class="tag blue">当前账号</span></td>
+                <td>{{ adm.nickname }} · {{ adm.email }}</td>
+                <td><span class="tag" :class="adm.role === 'super_admin' ? 'red' : 'purple'">{{ adm.role === 'super_admin' ? '超级管理员' : '内容编辑' }}</span></td>
+                <td>
+                  <select
+                    :value="adm.role"
+                    :disabled="adm.id === currentUser?.id"
+                    style="width:170px"
+                    @change="changeAdminRole(adm.id, ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="super_admin">超级管理员 (super_admin)</option>
+                    <option value="editor">内容编辑 (editor)</option>
+                    <option value="member">降级为普通会员</option>
+                  </select>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="isSuperAdmin" class="card">
       <div class="card-header"><h3 class="card-title">管理员关键操作审计日志</h3></div>
       <div style="overflow-x:auto">
         <table class="data-table">

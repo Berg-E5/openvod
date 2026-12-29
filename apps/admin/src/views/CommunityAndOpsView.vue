@@ -2,6 +2,8 @@
 import { reactive, ref, watch } from 'vue';
 import {
   CheckCircle2,
+  Database,
+  Download,
   ExternalLink,
   Plus,
   RefreshCw,
@@ -16,8 +18,10 @@ import {
   friendLinks,
   governance,
   guestbooks,
+  isSuperAdmin,
   refreshAll,
   seoTemplates,
+  setupStatus,
   sitePopup,
   toastError,
   toastSuccess,
@@ -98,6 +102,22 @@ async function reindexSearch() {
   try {
     const r = await adminApi.reindexSearch();
     toastSuccess(`全文索引重建完成，共索引 ${r.indexed} 部影片`);
+  } catch (err) {
+    toastError(err);
+  }
+}
+async function purgeHotCache() {
+  try {
+    const r = await adminApi.purgeCache();
+    toastSuccess(`全站热点页面与 ViewModel 缓存已即时失效 (Epoch: ${r.epoch})`);
+  } catch (err) {
+    toastError(err);
+  }
+}
+async function exportBackup(format: 'json' | 'sqlite') {
+  try {
+    const name = await adminApi.downloadBackup(format);
+    toastSuccess(`备份文件已开始下载：${name}`);
   } catch (err) {
     toastError(err);
   }
@@ -284,11 +304,14 @@ async function saveKeys() {
 
     <div class="toolbar">
       <div class="toolbar-group">
-        <button type="button" class="btn soft" @click="flushHits"><Zap :size="14" /> 立即刷盘点击量 & 校验日/周/月榜</button>
-        <button type="button" class="btn secondary" @click="reindexSearch"><RefreshCw :size="14" /> 重建全站检索索引</button>
+        <button type="button" class="btn soft" @click="flushHits"><Zap :size="14" /> 立即刷盘点击量</button>
+        <button type="button" class="btn secondary" @click="purgeHotCache"><RefreshCw :size="14" /> 清理全站热点缓存</button>
+        <button type="button" class="btn secondary" @click="reindexSearch"><RefreshCw :size="14" /> 重建检索索引</button>
+        <button v-if="isSuperAdmin" type="button" class="btn secondary" @click="exportBackup('json')"><Download :size="14" /> 导出 JSON 备份</button>
+        <button v-if="isSuperAdmin && setupStatus.db_driver === 'sqlite'" type="button" class="btn secondary" @click="exportBackup('sqlite')"><Database :size="14" /> 导出 SQLite 快照</button>
       </div>
       <div class="toolbar-group">
-        <a href="/sitemap.xml" target="_blank" class="btn secondary sm">Sitemap 索引 <ExternalLink :size="12" /></a>
+        <a href="/sitemap.xml" target="_blank" class="btn secondary sm">Sitemap <ExternalLink :size="12" /></a>
         <a href="/robots.txt" target="_blank" class="btn secondary sm">robots.txt <ExternalLink :size="12" /></a>
       </div>
     </div>

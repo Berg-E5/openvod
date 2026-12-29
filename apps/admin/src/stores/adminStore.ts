@@ -41,7 +41,7 @@ import {
   type VideoItem,
   type VideoReportItem,
 } from '../api/client';
-import { getNavItem, type DomainKey, type TabKey } from '../config/navigation';
+import { getNavItem, NAV_ITEMS, type DomainKey, type TabKey } from '../config/navigation';
 
 export interface ToastItem {
   id: number;
@@ -51,14 +51,84 @@ export interface ToastItem {
 
 const THEME_STORAGE_KEY = 'openvod_admin_theme';
 
-// --- Reactive Global Store ---
+// --- Global Confirm / Prompt Dialog State ---
+export const confirmState = reactive({
+  open: false,
+  title: '',
+  message: '',
+  danger: false,
+  confirmText: '确认',
+  showInput: false,
+  inputValue: '',
+  inputPlaceholder: '',
+});
+let confirmResolver: ((res: { ok: boolean; value: string }) => void) | null = null;
+
+export function confirmAction(opts: {
+  title: string;
+  message: string;
+  danger?: boolean;
+  confirmText?: string;
+}): Promise<boolean> {
+  return new Promise((resolve) => {
+    confirmState.title = opts.title;
+    confirmState.message = opts.message;
+    confirmState.danger = Boolean(opts.danger);
+    confirmState.confirmText = opts.confirmText || (opts.danger ? '确认删除' : '确认');
+    confirmState.showInput = false;
+    confirmState.inputValue = '';
+    confirmState.open = true;
+    confirmResolver = (r) => resolve(r.ok);
+  });
+}
+
+export function promptInput(opts: {
+  title: string;
+  message: string;
+  defaultValue?: string;
+  placeholder?: string;
+  confirmText?: string;
+}): Promise<string | null> {
+  return new Promise((resolve) => {
+    confirmState.title = opts.title;
+    confirmState.message = opts.message;
+    confirmState.danger = false;
+    confirmState.confirmText = opts.confirmText || '确定';
+    confirmState.showInput = true;
+    confirmState.inputValue = opts.defaultValue ?? '';
+    confirmState.inputPlaceholder = opts.placeholder ?? '';
+    confirmState.open = true;
+    confirmResolver = (r) => resolve(r.ok ? r.value : null);
+  });
+}
+
+export function resolveConfirm(ok: boolean) {
+  const val = confirmState.inputValue;
+  confirmState.open = false;
+  if (confirmResolver) {
+    const fn = confirmResolver;
+    confirmResolver = null;
+    fn({ ok, value: val });
+  }
+}
+
+// --- Reactive UI & Hash Router State ---
+function parseTabFromHash(): TabKey {
+  if (typeof window === 'undefined') return 'dashboard';
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  if (!raw) return 'dashboard';
+  const parts = raw.split('/');
+  const candidate = (parts[parts.length - 1] || '') as TabKey;
+  return NAV_ITEMS.some((n) => n.id === candidate) ? candidate : 'dashboard';
+}
+
 export const uiTheme = ref<'light' | 'dark'>(
-  (typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'dark') ? 'dark' : 'light',
+  typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light',
 );
 export const sidebarCollapsed = ref(false);
 export const mobileMenuOpen = ref(false);
 export const commandPaletteOpen = ref(false);
-export const activeTab = ref<TabKey>('dashboard');
+export const activeTab = ref<TabKey>(parseTabFromHash());
 export const activeDomain = computed<DomainKey>(() => getNavItem(activeTab.value).domain);
 export const refreshing = ref(false);
 export const booting = ref(true);
@@ -102,14 +172,7 @@ export function toggleUITheme() {
   applyUITheme(uiTheme.value === 'light' ? 'dark' : 'light');
 }
 
-export function navigate(tab: TabKey) {
-  activeTab.value = tab;
-  mobileMenuOpen.value = false;
-  if (tab === 'duplicates') void scanDuplicates();
-  if (tab === 'security') void load2FASetup();
-}
-
-// --- Core Auth & App Data ---
+// --- Core Auth & Scoped Lazy Data ---
 export const setupStatus = ref<SetupStatus>({
   installed: true,
   site_name: 'OpenVOD',
@@ -117,6 +180,8 @@ export const setupStatus = ref<SetupStatus>({
   db_driver: 'sqlite',
 });
 export const currentUser = ref<AdminUser | null>(null);
+export const isSuperAdmin = computed(() => currentUser.value?.role === 'super_admin');
+
 export const stats = ref<DashboardStats>({
   categories_total: 0,
   videos_total: 0,
@@ -168,6 +233,7 @@ export const comments = ref<CommentItem[]>([]);
 export const cards = ref<RedeemCardItem[]>([]);
 export const adSlots = ref<AdSlotItem[]>([]);
 export const auditLogs = ref<AuditLogItem[]>([]);
+export const adminAccounts = ref<AdminUser[]>([]);
 export const totpInfo = ref<TOTPSetupInfo | null>(null);
 
 export const topics = ref<TopicItem[]>([]);
@@ -245,6 +311,253 @@ export function getDomainBadge(domain: DomainKey): number {
   return 0;
 }
 
+// Track lazily loaded tabs so switching tabs only fetches what is needed
+const loadedTabs = new Set<TabKey>();
+
+export async function loadCore() {
+  const [d, c, gov, reps, gbs, cmts] = await Promise.all([
+    adminApi.getDashboard(),
+    adminApi.listCategories(),
+    adminApi.getGovernance(),
+    adminApi.listReports(),
+    adminApi.listGuestbook(),
+    adminApi.listComments(),
+  ]);
+  stats.value = d;
+  categories.value = c.items ?? [];
+  Object.assign(governance, gov);
+  videoReports.value = reps.items ?? [];
+  guestbooks.value = gbs.items ?? [];
+  comments.value = cmts.items ?? [];
+}
+
+export async function loadTabData(tab: TabKey, force = false) {
+  if (!force && loadedTabs.has(tab)) return;
+  try {
+    switch (tab) {
+      case 'dashboard': {
+        const [d, cTree, cl, sa, th, pl, ord, usrs] = await Promise.all([
+          adminApi.getDashboard(),
+          adminApi.listCategoryTree(''),
+          adminApi.listCollectLogs(),
+          adminApi.getSearchAnalytics(),
+          adminApi.getThemes(),
+          adminApi.listPlugins(),
+          adminApi.listOrders(),
+          adminApi.listUsers('', 0, '', 1),
+        ]);
+        stats.value = d;
+        categoryTree.value = cTree.items ?? [];
+        collectLogs.value = cl.items ?? [];
+        hotSearches.value = sa.hot ?? [];
+        missingSearches.value = sa.missing ?? [];
+        availableThemes.value = th.available ?? [];
+        activeTheme.value = th.active ?? null;
+        pluginStates.value = pl.items ?? [];
+        orders.value = ord.items ?? [];
+        userTotal.value = usrs.total ?? 0;
+        break;
+      }
+      case 'insights': {
+        const [hl, sa] = await Promise.all([adminApi.listHealthLogs(), adminApi.getSearchAnalytics()]);
+        healthLogs.value = hl.items ?? [];
+        hotSearches.value = sa.hot ?? [];
+        missingSearches.value = sa.missing ?? [];
+        break;
+      }
+      case 'videos': {
+        const [v, ps, ma] = await Promise.all([
+          adminApi.listVideos(videoSearch.value, videoPage.value, videoFilterCat.value, videoFilterStatus.value),
+          adminApi.listPlaySources(),
+          adminApi.listMediaAssets(),
+        ]);
+        videos.value = v.items ?? [];
+        videoTotal.value = v.pagination?.total ?? videos.value.length;
+        videoTotalPages.value = Math.max(1, v.pagination?.total_pages ?? 1);
+        playSources.value = ps.items ?? [];
+        mediaAssets.value = ma.items ?? [];
+        break;
+      }
+      case 'categories': {
+        const [c, cTree] = await Promise.all([
+          adminApi.listCategories(),
+          adminApi.listCategoryTree(catModelFilter.value),
+        ]);
+        categories.value = c.items ?? [];
+        categoryTree.value = cTree.items ?? [];
+        break;
+      }
+      case 'topics': {
+        const tp = await adminApi.listTopics();
+        topics.value = tp.items ?? [];
+        break;
+      }
+      case 'actors': {
+        const acts = await adminApi.listActors();
+        actorProfiles.value = acts.items ?? [];
+        break;
+      }
+      case 'articles': {
+        const arts = await adminApi.listArticles();
+        articles.value = arts.items ?? [];
+        break;
+      }
+      case 'collector': {
+        const [cs, cl, cr] = await Promise.all([
+          adminApi.listCollectSources(),
+          adminApi.listCollectLogs(),
+          adminApi.getCollectRules(),
+        ]);
+        collectSources.value = cs.items ?? [];
+        collectLogs.value = cl.items ?? [];
+        collectRules.value = cr;
+        break;
+      }
+      case 'duplicates': {
+        await scanDuplicates();
+        break;
+      }
+      case 'sources': {
+        const ps = await adminApi.listPlaySources();
+        playSources.value = ps.items ?? [];
+        break;
+      }
+      case 'media': {
+        const [ma, tj] = await Promise.all([adminApi.listMediaAssets(), adminApi.listTranscodeJobs()]);
+        mediaAssets.value = ma.items ?? [];
+        transcodeJobs.value = tj.items ?? [];
+        break;
+      }
+      case 'users': {
+        const [usrs, mgs] = await Promise.all([
+          adminApi.listUsers(userSearch.value, userFilterGroup.value, userFilterStatus.value, userPage.value),
+          adminApi.listMemberGroups(),
+        ]);
+        adminUsers.value = usrs.items ?? [];
+        userTotal.value = usrs.total ?? adminUsers.value.length;
+        userTotalPages.value = Math.max(1, usrs.total_pages ?? 1);
+        memberGroups.value = mgs.items ?? [];
+        break;
+      }
+      case 'groups': {
+        const [mgs, pls, cTree] = await Promise.all([
+          adminApi.listMemberGroups(),
+          adminApi.listPointLogs(),
+          adminApi.listCategoryTree(''),
+        ]);
+        memberGroups.value = mgs.items ?? [];
+        pointLogs.value = pls.items ?? [];
+        categoryTree.value = cTree.items ?? [];
+        break;
+      }
+      case 'orders': {
+        const ord = await adminApi.listOrders();
+        orders.value = ord.items ?? [];
+        break;
+      }
+      case 'cards': {
+        const cd = await adminApi.listCards();
+        cards.value = cd.items ?? [];
+        break;
+      }
+      case 'ads': {
+        const ads = await adminApi.listAds();
+        adSlots.value = ads.items ?? [];
+        break;
+      }
+      case 'feedback': {
+        const [reps, gbs] = await Promise.all([adminApi.listReports(), adminApi.listGuestbook()]);
+        videoReports.value = reps.items ?? [];
+        guestbooks.value = gbs.items ?? [];
+        break;
+      }
+      case 'comments': {
+        const cmt = await adminApi.listComments();
+        comments.value = cmt.items ?? [];
+        break;
+      }
+      case 'seo_ops': {
+        const seoT = await adminApi.getSEOTemplates();
+        Object.assign(seoTemplates, seoT);
+        break;
+      }
+      case 'operations': {
+        const [gov, pop, fls] = await Promise.all([
+          adminApi.getGovernance(),
+          adminApi.getSitePopup(),
+          adminApi.listLinks(),
+        ]);
+        Object.assign(governance, gov);
+        Object.assign(sitePopup, pop);
+        friendLinks.value = fls.items ?? [];
+        break;
+      }
+      case 'store': {
+        const [st, pl] = await Promise.all([adminApi.listStorePlugins(), adminApi.listPlugins()]);
+        storeApps.value = st.items ?? [];
+        pluginStates.value = pl.items ?? [];
+        break;
+      }
+      case 'plugins': {
+        const pl = await adminApi.listPlugins();
+        pluginStates.value = pl.items ?? [];
+        break;
+      }
+      case 'themes': {
+        const th = await adminApi.getThemes();
+        availableThemes.value = th.available ?? [];
+        activeTheme.value = th.active ?? null;
+        Object.keys(themeForm).forEach((k) => delete themeForm[k]);
+        Object.assign(themeForm, th.active_settings ?? {});
+        break;
+      }
+      case 'security': {
+        if (isSuperAdmin.value) {
+          const [aud, adms, t2fa] = await Promise.all([
+            adminApi.listAuditLogs(),
+            adminApi.listAdmins(),
+            adminApi.setup2FA(),
+          ]);
+          auditLogs.value = aud.items ?? [];
+          adminAccounts.value = adms.items ?? [];
+          totpInfo.value = t2fa;
+        }
+        break;
+      }
+    }
+    loadedTabs.add(tab);
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+export function navigate(tab: TabKey, syncHash = true) {
+  activeTab.value = tab;
+  mobileMenuOpen.value = false;
+  if (syncHash && typeof window !== 'undefined') {
+    const nav = getNavItem(tab);
+    const targetHash = `#/${nav.domain}/${nav.id}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }
+  if (currentUser.value) {
+    void loadTabData(tab, tab === 'duplicates');
+  }
+}
+
+// Targeted refresh for ONLY the currently active tab + lightweight dashboard badges
+export async function refreshAll() {
+  refreshing.value = true;
+  try {
+    await Promise.all([loadTabData(activeTab.value, true), loadCore()]);
+  } catch (err) {
+    toastError(err);
+  } finally {
+    refreshing.value = false;
+  }
+}
+
 export async function connectTranscodeSSE() {
   if (sseAbort) sseAbort.abort();
   const token = getToken();
@@ -278,7 +591,7 @@ export async function connectTranscodeSSE() {
               job.status = ev.status;
             }
             if (ev.status === 'completed' || ev.status === 'failed') {
-              void refreshAll();
+              void loadTabData('media', true);
             }
           }
         } catch {}
@@ -292,99 +605,25 @@ export async function connectTranscodeSSE() {
   }
 }
 
-export async function refreshAll() {
-  refreshing.value = true;
-  try {
-    const [d, c, cTree, v, ps, cs, cl, ma, tj, th, pl, cmt, cd, ads, aud, st, tp, ord, hl, sa, cr, arts, reps, gbs, fls, pop, mgs, pls, acts, seoT, usrs, gov] =
-      await Promise.all([
-        adminApi.getDashboard(),
-        adminApi.listCategories(),
-        adminApi.listCategoryTree(catModelFilter.value),
-        adminApi.listVideos(videoSearch.value, videoPage.value, videoFilterCat.value, videoFilterStatus.value),
-        adminApi.listPlaySources(),
-        adminApi.listCollectSources(),
-        adminApi.listCollectLogs(),
-        adminApi.listMediaAssets(),
-        adminApi.listTranscodeJobs(),
-        adminApi.getThemes(),
-        adminApi.listPlugins(),
-        adminApi.listComments(),
-        adminApi.listCards(),
-        adminApi.listAds(),
-        adminApi.listAuditLogs(),
-        adminApi.listStorePlugins(),
-        adminApi.listTopics(),
-        adminApi.listOrders(),
-        adminApi.listHealthLogs(),
-        adminApi.getSearchAnalytics(),
-        adminApi.getCollectRules(),
-        adminApi.listArticles(),
-        adminApi.listReports(),
-        adminApi.listGuestbook(),
-        adminApi.listLinks(),
-        adminApi.getSitePopup(),
-        adminApi.listMemberGroups(),
-        adminApi.listPointLogs(),
-        adminApi.listActors(),
-        adminApi.getSEOTemplates(),
-        adminApi.listUsers(userSearch.value, userFilterGroup.value, userFilterStatus.value, userPage.value),
-        adminApi.getGovernance(),
-      ]);
-    stats.value = d;
-    categories.value = c.items ?? [];
-    categoryTree.value = cTree.items ?? [];
-    videos.value = v.items ?? [];
-    videoTotal.value = v.pagination?.total ?? videos.value.length;
-    videoTotalPages.value = Math.max(1, v.pagination?.total_pages ?? 1);
-    playSources.value = ps.items ?? [];
-    collectSources.value = cs.items ?? [];
-    collectLogs.value = cl.items ?? [];
-    mediaAssets.value = ma.items ?? [];
-    transcodeJobs.value = tj.items ?? [];
-    availableThemes.value = th.available ?? [];
-    activeTheme.value = th.active ?? null;
-    Object.keys(themeForm).forEach((k) => delete themeForm[k]);
-    Object.assign(themeForm, th.active_settings ?? {});
-    pluginStates.value = pl.items ?? [];
-    comments.value = cmt.items ?? [];
-    cards.value = cd.items ?? [];
-    adSlots.value = ads.items ?? [];
-    auditLogs.value = aud.items ?? [];
-    storeApps.value = st.items ?? [];
-    topics.value = tp.items ?? [];
-    orders.value = ord.items ?? [];
-    healthLogs.value = hl.items ?? [];
-    hotSearches.value = sa.hot ?? [];
-    missingSearches.value = sa.missing ?? [];
-    collectRules.value = cr;
-    articles.value = arts.items ?? [];
-    videoReports.value = reps.items ?? [];
-    guestbooks.value = gbs.items ?? [];
-    friendLinks.value = fls.items ?? [];
-    Object.assign(sitePopup, pop);
-    memberGroups.value = mgs.items ?? [];
-    pointLogs.value = pls.items ?? [];
-    actorProfiles.value = acts.items ?? [];
-    Object.assign(seoTemplates, seoT);
-    adminUsers.value = usrs.items ?? [];
-    userTotal.value = usrs.total ?? adminUsers.value.length;
-    userTotalPages.value = Math.max(1, usrs.total_pages ?? 1);
-    Object.assign(governance, gov);
-  } catch (err) {
-    toastError(err);
-  } finally {
-    refreshing.value = false;
-  }
-}
-
+let hashBound = false;
 export async function bootAdmin() {
   applyUITheme(uiTheme.value);
+  if (!hashBound && typeof window !== 'undefined') {
+    hashBound = true;
+    window.addEventListener('hashchange', () => {
+      const next = parseTabFromHash();
+      if (next !== activeTab.value) {
+        navigate(next, false);
+      }
+    });
+  }
   booting.value = true;
   try {
     setupStatus.value = await adminApi.getSetupStatus();
     if (setupStatus.value.installed && getToken()) {
       currentUser.value = await adminApi.me();
-      await refreshAll();
+      activeTab.value = parseTabFromHash();
+      await Promise.all([loadCore(), loadTabData(activeTab.value, true)]);
       void connectTranscodeSSE();
     }
   } catch {
@@ -396,6 +635,7 @@ export async function bootAdmin() {
 
 export function logoutAdmin() {
   if (sseAbort) sseAbort.abort();
+  loadedTabs.clear();
   setToken('');
   currentUser.value = null;
 }
@@ -410,6 +650,7 @@ export async function scanDuplicates() {
 }
 
 export async function load2FASetup() {
+  if (!isSuperAdmin.value) return;
   try {
     totpInfo.value = await adminApi.setup2FA();
   } catch (err) {

@@ -12,6 +12,7 @@ import {
 import { adminApi, type DuplicateGroupItem, type MediaAssetItem, type PlaySourceItem } from '../api/client';
 import {
   activeTab,
+  confirmAction,
   duplicateGroups,
   healthLogs,
   hotSearches,
@@ -125,7 +126,7 @@ async function togglePS(ps: PlaySourceItem, val: boolean) {
 }
 
 async function removePS(id: number) {
-  if (!confirm('确认删除该播放线路？')) return;
+  if (!(await confirmAction({ title: '删除播放线路', message: '确认删除该播放线路？', danger: true }))) return;
   try {
     await adminApi.deletePlaySource(id);
     toastSuccess('播放线路已删除');
@@ -214,7 +215,7 @@ async function retranscode(a: MediaAssetItem) {
 }
 
 async function deleteAsset(id: number) {
-  if (!confirm('确认删除该自有媒资及其切片文件？')) return;
+  if (!(await confirmAction({ title: '删除自有媒资', message: '确认永久删除该自有媒资及其 HLS 切片文件？', danger: true }))) return;
   try {
     await adminApi.deleteMediaAsset(id);
     toastSuccess('媒资已删除');

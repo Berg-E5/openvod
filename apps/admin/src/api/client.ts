@@ -203,6 +203,7 @@ export interface TopicItem {
   sort_order: number;
   is_visible: boolean;
   video_count: number;
+  video_ids?: number[];
 }
 
 export interface OrderItem {
@@ -826,6 +827,8 @@ export const adminApi = {
   listTopics: () => apiFetch<{ items: TopicItem[] }>('/admin/topics'),
   createTopic: (payload: Partial<TopicItem>) =>
     apiFetch<TopicItem>('/admin/topics', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTopic: (id: number, payload: Partial<TopicItem>) =>
+    apiFetch<TopicItem>(`/admin/topics/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteTopic: (id: number) => apiFetch<{ deleted: number }>(`/admin/topics/${id}`, { method: 'DELETE' }),
   setTopicVideos: (id: number, videoIds: number[]) =>
     apiFetch<{ saved: number }>(`/admin/topics/${id}/videos`, { method: 'PUT', body: JSON.stringify({ video_ids: videoIds }) }),
@@ -863,6 +866,8 @@ export const adminApi = {
   listArticles: () => apiFetch<{ items: ArticleItem[] }>('/admin/articles'),
   createArticle: (payload: Partial<ArticleItem>) =>
     apiFetch<ArticleItem>('/admin/articles', { method: 'POST', body: JSON.stringify(payload) }),
+  updateArticle: (id: number, payload: Partial<ArticleItem>) =>
+    apiFetch<ArticleItem>(`/admin/articles/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteArticle: (id: number) => apiFetch<{ deleted: number }>(`/admin/articles/${id}`, { method: 'DELETE' }),
 
   listReports: () => apiFetch<{ items: VideoReportItem[] }>('/admin/reports'),
@@ -928,4 +933,35 @@ export const adminApi = {
     apiFetch<SEOTemplates>('/admin/seo/templates', { method: 'PUT', body: JSON.stringify(tpl) }),
   flushHitsBuffer: () => apiFetch<{ flushed_videos: number }>('/admin/ops/flush-hits', { method: 'POST' }),
   reindexSearch: () => apiFetch<{ indexed: number }>('/admin/ops/reindex-search', { method: 'POST' }),
+  purgeCache: () => apiFetch<{ purged: boolean; epoch: string }>('/admin/ops/purge-cache', { method: 'POST' }),
+  downloadBackup: async (format: 'json' | 'sqlite') => {
+    const token = getToken();
+    const res = await fetch(`/api/v1/admin/ops/backup?format=${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new Error(body?.message || `备份导出失败 (HTTP ${res.status})`);
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const m = /filename="([^"]+)"/.exec(disp);
+    const filename = m ? m[1] : `openvod-backup.${format === 'sqlite' ? 'db' : 'json'}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return filename;
+  },
+
+  // V1.6: Multi-Admin RBAC Management (super_admin only)
+  listAdmins: () => apiFetch<{ items: AdminUser[] }>('/admin/admins'),
+  createAdmin: (payload: { username: string; email: string; nickname: string; password: string; role: string }) =>
+    apiFetch<AdminUser>('/admin/admins', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAdminRole: (id: number, role: string) =>
+    apiFetch<AdminUser>(`/admin/admins/${id}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),
 };

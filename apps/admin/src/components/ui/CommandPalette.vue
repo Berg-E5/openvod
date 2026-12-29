@@ -75,6 +75,21 @@ const allItems = computed<PaletteAction[]>(() => {
       },
     },
     {
+      id: 'op:purge-cache',
+      group: '快捷操作',
+      title: '清理全站热点页面与 ViewModel 缓存',
+      subtitle: 'POST /api/v1/admin/ops/purge-cache',
+      icon: 'Zap',
+      run: async () => {
+        try {
+          const r = await adminApi.purgeCache();
+          toastSuccess(`全站热点缓存已即时失效 (Epoch: ${r.epoch})`);
+        } catch (err) {
+          toastError(err);
+        }
+      },
+    },
+    {
       id: 'op:theme',
       group: '快捷操作',
       title: uiTheme.value === 'light' ? '切换至深色护眼模式' : '切换至清爽浅色模式',

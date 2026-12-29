@@ -22,6 +22,7 @@ import {
 } from '../api/client';
 import {
   categories,
+  confirmAction,
   mediaAssets,
   playSources,
   refreshAll,
@@ -87,7 +88,7 @@ async function changePage(next: number) {
 
 async function runBatch(action: string) {
   if (!selectedVideoIds.value.length) return toastError('请先勾选至少一部影片');
-  if (action === 'delete' && !confirm(`确认批量删除已勾选的 ${selectedVideoIds.value.length} 部影片？`)) return;
+  if (action === 'delete' && !(await confirmAction({ title: '批量删除影片', message: `确认批量删除已勾选的 ${selectedVideoIds.value.length} 部影片？此操作不可撤销。`, danger: true }))) return;
   try {
     const payload: Record<string, unknown> = { ids: selectedVideoIds.value, action };
     if (action === 'move_category') payload.category_id = batchCategoryId.value || categories.value[0]?.id;
@@ -191,7 +192,7 @@ async function scrapeTMDB() {
 }
 
 async function removeVideo(id: number) {
-  if (!confirm('确认删除该影片？')) return;
+  if (!(await confirmAction({ title: '删除影片', message: '确认删除该影片及其关联剧集？', danger: true }))) return;
   try {
     await adminApi.deleteVideo(id);
     toastSuccess('影片已删除');

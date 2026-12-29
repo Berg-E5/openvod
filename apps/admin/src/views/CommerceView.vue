@@ -18,6 +18,7 @@ import {
   adSlots,
   cards,
   categoryTree,
+  confirmAction,
   memberGroups,
   orders,
   pointLogs,
@@ -106,7 +107,7 @@ async function toggleUserStatus(u: AdminMemberItem, active: boolean) {
 }
 
 async function removeUser(u: AdminMemberItem) {
-  if (!confirm(`确认永久删除会员「${u.username}」？`)) return;
+  if (!(await confirmAction({ title: '删除会员账号', message: `确认永久删除会员「${u.username}」？`, danger: true }))) return;
   try {
     await adminApi.deleteUser(u.id);
     toastSuccess(`会员 ${u.username} 已删除`);

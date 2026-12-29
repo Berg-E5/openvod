@@ -26,7 +26,9 @@ import {
   collectLogs,
   collectRules,
   collectSources,
+  confirmAction,
   originURL,
+  promptInput,
   refreshAll,
   toastError,
   toastSuccess,
@@ -169,7 +171,7 @@ async function saveEditSource() {
 }
 
 async function removeSource(id: number) {
-  if (!confirm('确认删除该采集源？')) return;
+  if (!(await confirmAction({ title: '删除采集源', message: '确认删除该资源站采集源及其分类绑定关系？', danger: true }))) return;
   try {
     await adminApi.deleteCollectSource(id);
     toastSuccess('采集源已删除');
@@ -191,7 +193,13 @@ async function triggerCollect(srcId: number, hours: number) {
 
 async function resumeCollect(src: CollectSourceItem) {
   const def = src.last_cursor || '1';
-  const input = prompt(`输入「${src.name}」断点续采起始页码（上次游标：${def}）：`, def);
+  const input = await promptInput({
+    title: `断点续采 — ${src.name}`,
+    message: `请输入续采起始页码（上次中断游标：第 ${def} 页）`,
+    defaultValue: def,
+    placeholder: '页码如 1',
+    confirmText: '开始续采',
+  });
   if (!input) return;
   try {
     const page = Math.max(1, Number(input) || 1);
@@ -333,7 +341,7 @@ async function saveRules() {
         <div class="toolbar-group" style="flex:1">
           <input v-model="csForm.name" placeholder="资源站名称" required style="width:170px" />
           <input v-model="csForm.api_url" placeholder="MacCMS JSON/XML 接口 URL" required style="flex:1;min-width:260px" />
-          <input v-model="csForm.cron_expr" placeholder="定时如 @hourly" style="width:130px" />
+          <input v-model="csForm.cron_expr" placeholder="定时如 0 3 * * * 或 @hourly" style="width:170px" />
         </div>
         <div class="toolbar-group">
           <button type="button" class="btn secondary" @click="testConnectivity(csForm.api_url)">
@@ -490,7 +498,7 @@ async function saveRules() {
           </select>
         </label>
         <label class="field">限速 QPS <input v-model.number="csEditForm.rate_limit_qps" type="number" min="1" max="50" /></label>
-        <label class="field">定时表达式 <input v-model="csEditForm.cron_expr" placeholder="@hourly / @daily / @every 30m" /></label>
+        <label class="field">定时 Cron 表达式（支持标准 5 位 Cron） <input v-model="csEditForm.cron_expr" placeholder="0 3 * * * / */30 * * * * / @hourly" /></label>
       </div>
       <label class="field" style="margin-top:12px">接口地址 URL
         <div class="inline-row">

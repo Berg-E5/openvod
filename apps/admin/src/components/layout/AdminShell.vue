@@ -32,6 +32,7 @@ import {
   toggleUITheme,
   uiTheme,
 } from '../../stores/adminStore';
+import BaseConfirm from '../ui/BaseConfirm.vue';
 import CommandPalette from '../ui/CommandPalette.vue';
 import NavIcon from '../ui/NavIcon.vue';
 import ToastStack from '../ui/ToastStack.vue';
@@ -66,7 +67,7 @@ function switchDomain(domainId: DomainKey) {
           </span>
           <span class="brand-text">
             <strong>OpenVOD</strong>
-            <span class="brand-ver">v1.5</span>
+            <span class="brand-ver">v1.6</span>
           </span>
         </button>
 
@@ -224,6 +225,7 @@ function switchDomain(domainId: DomainKey) {
 
     <CommandPalette />
     <ToastStack />
+    <BaseConfirm />
   </div>
 </template>
 

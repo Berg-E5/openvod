@@ -11,6 +11,7 @@ import {
   categories,
   categoryTree,
   catModelFilter,
+  confirmAction,
   refreshAll,
   toastError,
   toastSuccess,
@@ -234,7 +235,7 @@ async function confirmTransfer() {
 }
 
 async function removeCategory(id: number) {
-  if (!confirm('确认删除该分类？')) return;
+  if (!(await confirmAction({ title: '删除分类节点', message: '确认删除该分类？若其下存在子分类系统将自动安全拦截。', danger: true }))) return;
   try {
     await adminApi.deleteCategory(id);
     toastSuccess('分类已删除');
