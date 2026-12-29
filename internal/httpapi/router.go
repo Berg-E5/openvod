@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/Berg-E5/openvod/internal/domain"
 	"github.com/Berg-E5/openvod/internal/embedfs"
 	"github.com/Berg-E5/openvod/internal/infra/cache"
+	"github.com/Berg-E5/openvod/internal/infra/database"
 	"github.com/Berg-E5/openvod/internal/infra/security"
 	"github.com/Berg-E5/openvod/internal/modules/catalog"
 	"github.com/Berg-E5/openvod/internal/modules/collector"
@@ -146,6 +148,20 @@ func NewRouter(deps Dependencies) http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(security.SecurityHeaders)
 
+	// Gzip compression for HTML/JSON/CSS/JS while bypassing streaming SSE & WebSocket endpoints
+	gzipMW := middleware.Compress(5)
+	r.Use(func(next http.Handler) http.Handler {
+		compressed := gzipMW(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			p := req.URL.Path
+			if strings.HasSuffix(p, "/events") || strings.HasSuffix(p, "/ws") || strings.Contains(strings.ToLower(req.Header.Get("Upgrade")), "websocket") {
+				next.ServeHTTP(w, req)
+				return
+			}
+			compressed.ServeHTTP(w, req)
+		})
+	})
+
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   deps.Config.Security.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -179,7 +195,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"app":     deps.Config.App.Name,
-				"version": "1.5.0",
+				"version": "1.6.0",
 				"env":     deps.Config.App.Env,
 				"ssr":     deps.Config.App.EnableSSR,
 				"db":      deps.Config.Database.Driver,
@@ -478,29 +494,52 @@ func NewRouter(deps Dependencies) http.Handler {
 		// --- Public ViewModel, Signed ABR HLS, M3U8 Proxy, Danmaku & Comments ---
 		api.Route("/public", func(pub chi.Router) {
 			pub.Get("/bootstrap", func(w http.ResponseWriter, r *http.Request) {
+				if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, "api:bootstrap"); ok {
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.Header().Set("X-OpenVOD-Cache", "HIT")
+					_, _ = w.Write([]byte(cached))
+					return
+				}
 				view, err := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
 					return
 				}
 				links, _ := deps.Community.ListFriendLinks(r.Context(), true)
-				writeJSON(w, http.StatusOK, map[string]any{
-					"site_name":  view.SiteName,
-					"categories": view.Categories,
-					"theme":      view.Theme,
-					"ads":        deps.Commerce.ActiveAdMap(r.Context()),
-					"links":      links,
-					"popup":      deps.Community.GetSitePopup(r.Context()),
+				raw, _ := json.Marshal(envelope{
+					Code: 0, Message: "ok",
+					Data: map[string]any{
+						"site_name":  view.SiteName,
+						"categories": view.Categories,
+						"theme":      view.Theme,
+						"ads":        deps.Commerce.ActiveAdMap(r.Context()),
+						"links":      links,
+						"popup":      deps.Community.GetSitePopup(r.Context()),
+					},
 				})
+				cache.SetVersioned(r.Context(), deps.Cache, "api:bootstrap", string(raw), 60*time.Second)
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("X-OpenVOD-Cache", "MISS")
+				_, _ = w.Write(raw)
 			})
 
 			pub.Get("/home", func(w http.ResponseWriter, r *http.Request) {
+				if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, "api:home"); ok {
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.Header().Set("X-OpenVOD-Cache", "HIT")
+					_, _ = w.Write([]byte(cached))
+					return
+				}
 				view, err := deps.Catalog.Home(r.Context())
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
 					return
 				}
-				writeJSON(w, http.StatusOK, view)
+				raw, _ := json.Marshal(envelope{Code: 0, Message: "ok", Data: view})
+				cache.SetVersioned(r.Context(), deps.Cache, "api:home", string(raw), 45*time.Second)
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("X-OpenVOD-Cache", "MISS")
+				_, _ = w.Write(raw)
 			})
 
 			pub.Get("/videos", func(w http.ResponseWriter, r *http.Request) {
@@ -910,12 +949,23 @@ func NewRouter(deps Dependencies) http.Handler {
 			// V1.3: Multi-Period Rankings, Up/Down Votes, Search Autocomplete & Member Tiers
 			pub.Get("/rankings", func(w http.ResponseWriter, r *http.Request) {
 				period := r.URL.Query().Get("period")
+				cacheKey := "api:rankings:" + period
+				if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, cacheKey); ok {
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.Header().Set("X-OpenVOD-Cache", "HIT")
+					_, _ = w.Write([]byte(cached))
+					return
+				}
 				view, err := deps.Catalog.GetRankings(r.Context(), period, 20)
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
 					return
 				}
-				writeJSON(w, http.StatusOK, view)
+				raw, _ := json.Marshal(envelope{Code: 0, Message: "ok", Data: view})
+				cache.SetVersioned(r.Context(), deps.Cache, cacheKey, string(raw), 45*time.Second)
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("X-OpenVOD-Cache", "MISS")
+				_, _ = w.Write(raw)
 			})
 			pub.With(ugcRateLimit).Post("/videos/{id}/vote", func(w http.ResponseWriter, r *http.Request) {
 				id, ok := parseIDParam(r, "id")
@@ -1065,6 +1115,15 @@ func NewRouter(deps Dependencies) http.Handler {
 		// --- Admin Management API (Protected by JWT + RBAC) ---
 		api.Route("/admin", func(adm chi.Router) {
 			adm.Use(deps.Identity.RequireAdmin)
+			// Auto-invalidate hot public/SSR cache epoch on any admin write mutation
+			adm.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					next.ServeHTTP(w, req)
+					if req.Method == http.MethodPost || req.Method == http.MethodPut || req.Method == http.MethodPatch || req.Method == http.MethodDelete {
+						cache.BumpEpoch(req.Context(), deps.Cache)
+					}
+				})
+			})
 
 			adm.Get("/dashboard", func(w http.ResponseWriter, r *http.Request) {
 				var videoCount, epCount, assetCount, sourceCount, catCount, commentCount, danmakuCount, cardCount int64
@@ -1982,8 +2041,8 @@ func NewRouter(deps Dependencies) http.Handler {
 				writeJSON(w, http.StatusOK, saved)
 			})
 
-			// V1.0 GA: Admin 2FA (TOTP) & Audit Logs
-			adm.Get("/security/2fa/setup", func(w http.ResponseWriter, r *http.Request) {
+			// V1.0 GA + V1.6 Super-Admin RBAC: Admin 2FA (TOTP), Audit Logs & Multi-Admin Accounts
+			adm.With(deps.Identity.RequireSuperAdmin).Get("/security/2fa/setup", func(w http.ResponseWriter, r *http.Request) {
 				claims := identity.ClaimsFromContext(r.Context())
 				res, err := deps.Identity.SetupTOTP(r.Context(), claims.UserID)
 				if err != nil {
@@ -1992,7 +2051,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				}
 				writeJSON(w, http.StatusOK, res)
 			})
-			adm.Post("/security/2fa/enable", func(w http.ResponseWriter, r *http.Request) {
+			adm.With(deps.Identity.RequireSuperAdmin).Post("/security/2fa/enable", func(w http.ResponseWriter, r *http.Request) {
 				claims := identity.ClaimsFromContext(r.Context())
 				var body struct {
 					Code string `json:"code"`
@@ -2005,7 +2064,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				audit(r, "security.2fa.enable", claims.Username, "TOTP enabled")
 				writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 			})
-			adm.Post("/security/2fa/disable", func(w http.ResponseWriter, r *http.Request) {
+			adm.With(deps.Identity.RequireSuperAdmin).Post("/security/2fa/disable", func(w http.ResponseWriter, r *http.Request) {
 				claims := identity.ClaimsFromContext(r.Context())
 				var body struct {
 					Code string `json:"code"`
@@ -2035,13 +2094,57 @@ func NewRouter(deps Dependencies) http.Handler {
 				audit(r, "security.password.change", claims.Username, "password updated")
 				writeJSON(w, http.StatusOK, map[string]any{"updated": true})
 			})
-			adm.Get("/audit-logs", func(w http.ResponseWriter, r *http.Request) {
+			adm.With(deps.Identity.RequireSuperAdmin).Get("/audit-logs", func(w http.ResponseWriter, r *http.Request) {
 				items, err := deps.Identity.ListAuditLogs(r.Context(), 80)
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, 50001, err.Error())
 					return
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			adm.With(deps.Identity.RequireSuperAdmin).Get("/admins", func(w http.ResponseWriter, r *http.Request) {
+				items, err := deps.Identity.ListAdminAccounts(r.Context())
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			})
+			adm.With(deps.Identity.RequireSuperAdmin).Post("/admins", func(w http.ResponseWriter, r *http.Request) {
+				var in identity.CreateAdminInput
+				if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				u, err := deps.Identity.CreateAdminAccount(r.Context(), in)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "admin.create", u.Username, "role="+u.Role)
+				writeJSON(w, http.StatusCreated, u)
+			})
+			adm.With(deps.Identity.RequireSuperAdmin).Put("/admins/{id}/role", func(w http.ResponseWriter, r *http.Request) {
+				id, ok := parseIDParam(r, "id")
+				if !ok {
+					writeError(w, http.StatusBadRequest, 40001, "invalid admin id")
+					return
+				}
+				var body struct {
+					Role string `json:"role"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					writeError(w, http.StatusBadRequest, 40001, "invalid json")
+					return
+				}
+				actor := identity.ClaimsFromContext(r.Context())
+				updated, err := deps.Identity.UpdateAdminRole(r.Context(), actor.UserID, id, body.Role)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, 40001, err.Error())
+					return
+				}
+				audit(r, "admin.role_update", updated.Username, "role="+updated.Role)
+				writeJSON(w, http.StatusOK, updated)
 			})
 
 			// Themes ZIP Upload, Activation & Visual Settings
@@ -2264,7 +2367,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			adm.Get("/governance", func(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusOK, deps.Community.GetGovernance(r.Context()))
 			})
-			adm.Put("/governance", func(w http.ResponseWriter, r *http.Request) {
+			adm.With(deps.Identity.RequireSuperAdmin).Put("/governance", func(w http.ResponseWriter, r *http.Request) {
 				var cfg community.GovernanceConfig
 				if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 					writeError(w, http.StatusBadRequest, 40001, "invalid json")
@@ -2394,7 +2497,7 @@ func NewRouter(deps Dependencies) http.Handler {
 				}
 				writeJSON(w, http.StatusOK, map[string]any{"items": items})
 			})
-			adm.Post("/orders/{orderNo}/mark-paid", func(w http.ResponseWriter, r *http.Request) {
+			adm.With(deps.Identity.RequireSuperAdmin).Post("/orders/{orderNo}/mark-paid", func(w http.ResponseWriter, r *http.Request) {
 				orderNo := chi.URLParam(r, "orderNo")
 				settled, err := deps.Commerce.CompleteOrder(r.Context(), orderNo, "MANUAL-"+time.Now().Format("20060102150405"))
 				if err != nil {
@@ -2405,12 +2508,12 @@ func NewRouter(deps Dependencies) http.Handler {
 				writeJSON(w, http.StatusOK, settled)
 			})
 
-			adm.Get("/settings", func(w http.ResponseWriter, r *http.Request) {
+			adm.With(deps.Identity.RequireSuperAdmin).Get("/settings", func(w http.ResponseWriter, r *http.Request) {
 				var rows []domain.SystemSetting
 				_ = deps.DB.Order("group_name ASC, key_name ASC").Find(&rows).Error
 				writeJSON(w, http.StatusOK, map[string]any{"items": rows})
 			})
-			adm.Put("/settings", func(w http.ResponseWriter, r *http.Request) {
+			adm.With(deps.Identity.RequireSuperAdmin).Put("/settings", func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					GroupName string `json:"group_name"`
 					KeyName   string `json:"key_name"`
@@ -2802,6 +2905,49 @@ func NewRouter(deps Dependencies) http.Handler {
 				audit(r, "ops.reindex_search", "search", fmt.Sprintf("indexed=%d", indexed))
 				writeJSON(w, http.StatusOK, map[string]any{"indexed": indexed})
 			})
+			adm.Post("/ops/purge-cache", func(w http.ResponseWriter, r *http.Request) {
+				epoch := cache.BumpEpoch(r.Context(), deps.Cache)
+				audit(r, "ops.purge_cache", "cache", "epoch="+epoch)
+				writeJSON(w, http.StatusOK, map[string]any{"purged": true, "epoch": epoch})
+			})
+			adm.With(deps.Identity.RequireSuperAdmin).Get("/ops/backup", func(w http.ResponseWriter, r *http.Request) {
+				format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+				if format == "" {
+					format = "json"
+				}
+				ts := time.Now().Format("20060102-150405")
+				if format == "sqlite" {
+					if deps.Config.Database.Driver != "sqlite" {
+						writeError(w, http.StatusBadRequest, 40001, "当前数据库非 SQLite，请使用 format=json 导出跨方言全量备份包")
+						return
+					}
+					snapPath, cleanup, err := database.ExportSQLiteSnapshot(r.Context(), deps.DB)
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, 50001, err.Error())
+						return
+					}
+					defer cleanup()
+					raw, err := os.ReadFile(snapPath)
+					if err != nil {
+						writeError(w, http.StatusInternalServerError, 50001, err.Error())
+						return
+					}
+					audit(r, "ops.backup", "sqlite", fmt.Sprintf("bytes=%d", len(raw)))
+					w.Header().Set("Content-Type", "application/octet-stream")
+					w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="openvod-backup-%s.db"`, ts))
+					_, _ = w.Write(raw)
+					return
+				}
+				raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "1.6.0")
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, 50001, err.Error())
+					return
+				}
+				audit(r, "ops.backup", "json", fmt.Sprintf("bytes=%d", len(raw)))
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="openvod-backup-%s.json"`, ts))
+				_, _ = w.Write(raw)
+			})
 		})
 	})
 
@@ -2915,6 +3061,12 @@ func NewRouter(deps Dependencies) http.Handler {
 			if checkMaintenance(w, r) {
 				return
 			}
+			if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, "ssr:home"); ok {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("X-OpenVOD-Cache", "HIT")
+				_, _ = w.Write([]byte(cached))
+				return
+			}
 			home, err := deps.Catalog.Home(r.Context())
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -2927,19 +3079,45 @@ func NewRouter(deps Dependencies) http.Handler {
 					"site_name": deps.Config.App.Name,
 				})
 			}
-			deps.Theme.Render(w, "pages/home.html", ssrGlobals(r, map[string]any{
+			rendered, err := deps.Theme.RenderToString("pages/home.html", ssrGlobals(r, map[string]any{
 				"home":     home,
 				"seo_meta": pageMeta,
 			}))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			cache.SetVersioned(r.Context(), deps.Cache, "ssr:home", rendered, 45*time.Second)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-OpenVOD-Cache", "MISS")
+			_, _ = w.Write([]byte(rendered))
 		})
 
 		r.Get("/rank", func(w http.ResponseWriter, r *http.Request) {
+			if checkMaintenance(w, r) {
+				return
+			}
 			period := r.URL.Query().Get("period")
+			cacheKey := "ssr:rank:" + period
+			if cached, ok := cache.GetVersioned(r.Context(), deps.Cache, cacheKey); ok {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("X-OpenVOD-Cache", "HIT")
+				_, _ = w.Write([]byte(cached))
+				return
+			}
 			rankings, _ := deps.Catalog.GetRankings(r.Context(), period, 20)
-			deps.Theme.Render(w, "pages/rank.html", ssrGlobals(r, map[string]any{
+			rendered, err := deps.Theme.RenderToString("pages/rank.html", ssrGlobals(r, map[string]any{
 				"rankings": rankings,
 				"period":   rankings.Period,
 			}))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			cache.SetVersioned(r.Context(), deps.Cache, cacheKey, rendered, 45*time.Second)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("X-OpenVOD-Cache", "MISS")
+			_, _ = w.Write([]byte(rendered))
 		})
 
 		r.Get("/user", func(w http.ResponseWriter, r *http.Request) {
@@ -3298,13 +3476,56 @@ func NewRouter(deps Dependencies) http.Handler {
 			if detail != nil && detail.Video.Category != nil && detail.Video.Category.TplPlay != "" && deps.Theme.HasTemplate(detail.Video.Category.TplPlay) {
 				tplFile = detail.Video.Category.TplPlay
 			}
+			// Build alternate-line failover candidates matching the current episode number
+			type failoverCandidate struct {
+				EpisodeID  int64  `json:"episode_id"`
+				SourceName string `json:"source_name"`
+				SourceCode string `json:"source_code"`
+				Title      string `json:"title"`
+			}
+			failovers := []failoverCandidate{}
+			if manifest != nil && detail != nil {
+				currentEpNo := 1
+				for _, line := range detail.PlayLines {
+					for _, ep := range line.Episodes {
+						if ep.ID == manifest.EpisodeID {
+							currentEpNo = ep.EpisodeNo
+						}
+					}
+				}
+				for _, line := range detail.PlayLines {
+					if line.Source.Code == manifest.SourceCode || len(line.Episodes) == 0 {
+						continue
+					}
+					var matched *domain.VideoEpisode
+					for i := range line.Episodes {
+						if line.Episodes[i].EpisodeNo == currentEpNo {
+							matched = &line.Episodes[i]
+							break
+						}
+					}
+					if matched == nil && len(line.Episodes) == 1 {
+						matched = &line.Episodes[0]
+					}
+					if matched != nil {
+						failovers = append(failovers, failoverCandidate{
+							EpisodeID:  matched.ID,
+							SourceName: line.Source.Name,
+							SourceCode: line.Source.Code,
+							Title:      matched.Title,
+						})
+					}
+				}
+			}
+			failoverJSON, _ := json.Marshal(failovers)
 			deps.Theme.Render(w, tplFile, ssrGlobals(r, map[string]any{
-				"manifest":     manifest,
-				"vip_blocked":  vipBlocked,
-				"tvod_blocked": tvodBlocked,
-				"episode_id":   epID,
-				"detail":       detail,
-				"seo_meta":     pageMeta,
+				"manifest":          manifest,
+				"vip_blocked":       vipBlocked,
+				"tvod_blocked":      tvodBlocked,
+				"episode_id":        epID,
+				"detail":            detail,
+				"seo_meta":          pageMeta,
+				"failover_eps_json": string(failoverJSON),
 			}))
 		})
 	}

@@ -84,7 +84,8 @@ func (s *Service) GetWeeklySchedule(ctx context.Context) ([]ScheduleDay, error) 
 
 type TopicWithCount struct {
 	domain.Topic
-	VideoCount int64 `json:"video_count"`
+	VideoCount int64   `json:"video_count"`
+	VideoIDs   []int64 `json:"video_ids"`
 }
 
 type TopicDetailView struct {
@@ -103,9 +104,13 @@ func (s *Service) ListTopics(ctx context.Context, includeHidden bool) ([]TopicWi
 	}
 	out := make([]TopicWithCount, 0, len(topics))
 	for _, t := range topics {
-		var cnt int64
-		_ = s.db.WithContext(ctx).Model(&domain.TopicVideo{}).Where("topic_id = ?", t.ID).Count(&cnt).Error
-		out = append(out, TopicWithCount{Topic: t, VideoCount: cnt})
+		var tvs []domain.TopicVideo
+		_ = s.db.WithContext(ctx).Where("topic_id = ?", t.ID).Order("sort_order ASC, video_id ASC").Find(&tvs).Error
+		ids := make([]int64, 0, len(tvs))
+		for _, tv := range tvs {
+			ids = append(ids, tv.VideoID)
+		}
+		out = append(out, TopicWithCount{Topic: t, VideoCount: int64(len(ids)), VideoIDs: ids})
 	}
 	return out, nil
 }
