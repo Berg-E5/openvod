@@ -97,8 +97,8 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	}
 	body, _ := io.ReadAll(gz)
 	_ = gz.Close()
-	if !bytes.Contains(body, []byte(`"1.7.0"`)) {
-		t.Fatalf("expected version 1.7.0 in health body: %s", string(body))
+	if !bytes.Contains(body, []byte(`"1.8.0"`)) {
+		t.Fatalf("expected version 1.8.0 in health body: %s", string(body))
 	}
 
 	// 2. Hot public cache MISS -> HIT -> admin write auto-invalidation -> MISS
@@ -167,11 +167,30 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 		t.Fatalf("super_admin json backup failed %d: %s", rrBak.Code, rrBak.Body.String())
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "1.7.0" {
+	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "1.8.0" {
 		t.Fatalf("invalid backup json: err=%v version=%v", err, parsed["version"])
 	}
 
-	// 5. Prometheus /metrics + PWA /manifest.json & /sw.js
+	// 4b. Editor forbidden on restore; super_admin JSON restore succeeds
+	reqResForbid := httptest.NewRequest(http.MethodPost, "/api/v1/admin/ops/restore", bytes.NewReader(rrBak.Body.Bytes()))
+	reqResForbid.Header.Set("Authorization", "Bearer "+edLogin.AccessToken)
+	reqResForbid.Header.Set("Content-Type", "application/json")
+	rrResForbid := httptest.NewRecorder()
+	h.ServeHTTP(rrResForbid, reqResForbid)
+	if rrResForbid.Code != http.StatusForbidden {
+		t.Fatalf("editor should receive 403 on restore, got %d", rrResForbid.Code)
+	}
+
+	reqRestore := httptest.NewRequest(http.MethodPost, "/api/v1/admin/ops/restore", bytes.NewReader(rrBak.Body.Bytes()))
+	reqRestore.Header.Set("Authorization", "Bearer "+superLogin.AccessToken)
+	reqRestore.Header.Set("Content-Type", "application/json")
+	rrRestore := httptest.NewRecorder()
+	h.ServeHTTP(rrRestore, reqRestore)
+	if rrRestore.Code != http.StatusOK {
+		t.Fatalf("super_admin json restore failed %d: %s", rrRestore.Code, rrRestore.Body.String())
+	}
+
+	// 5. Prometheus /metrics + PWA /manifest.json, /sw.js & /poster-fallback.svg
 	rrMet := httptest.NewRecorder()
 	h.ServeHTTP(rrMet, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if rrMet.Code != http.StatusOK || !bytes.Contains(rrMet.Body.Bytes(), []byte("openvod_http_requests_total")) || !bytes.Contains(rrMet.Body.Bytes(), []byte("openvod_cache_hits_total")) {
@@ -186,6 +205,11 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	h.ServeHTTP(rrSW, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
 	if rrSW.Code != http.StatusOK || !bytes.Contains(rrSW.Body.Bytes(), []byte("openvod-pwa-v1")) {
 		t.Fatalf("invalid /sw.js (%d)", rrSW.Code)
+	}
+	rrFallback := httptest.NewRecorder()
+	h.ServeHTTP(rrFallback, httptest.NewRequest(http.MethodGet, "/poster-fallback.svg", nil))
+	if rrFallback.Code != http.StatusOK || !bytes.Contains(rrFallback.Body.Bytes(), []byte("<svg")) {
+		t.Fatalf("invalid /poster-fallback.svg (%d)", rrFallback.Code)
 	}
 
 	// Keep unused domain import check quiet if needed
