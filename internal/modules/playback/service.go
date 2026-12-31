@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Berg-E5/openvod/internal/domain"
@@ -206,32 +207,51 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 				pb.SpriteVTT = s.storage.PublicURL(ep.Asset.SpriteVTTKey)
 			}
 		}
-	case domain.SourceTypeParserIframe:
-		pb.Mode = "iframe"
-		if parser, ok := ep.Source.ParserConfig["primary_parser"].(string); ok && parser != "" {
-			pb.IframeURL = parser + ep.PlayURL
-		} else {
-			pb.IframeURL = ep.PlayURL
-		}
-		if rawList, ok := ep.Source.ParserConfig["fallback_parsers"].([]any); ok {
-			for _, item := range rawList {
-				if p, ok := item.(string); ok && p != "" {
-					pb.FallbackParsers = append(pb.FallbackParsers, p+ep.PlayURL)
-				}
-			}
-		} else if rawStrs, ok := ep.Source.ParserConfig["fallback_parsers"].([]string); ok {
-			for _, p := range rawStrs {
-				if p != "" {
-					pb.FallbackParsers = append(pb.FallbackParsers, p+ep.PlayURL)
-				}
-			}
-		}
-		pb.URL = ""
 	default:
-		pb.Mode = "hls"
-		if adFilter, ok := ep.Source.ParserConfig["enable_ad_filter"].(bool); ok && adFilter && ep.PlayURL != "" {
-			proxyRaw := "/api/v1/public/proxy/m3u8?url=" + url.QueryEscape(ep.PlayURL)
-			pb.URL = s.signer.SignURL(proxyRaw)
+		primaryParser := ""
+		if p, ok := ep.Source.ParserConfig["primary_parser"].(string); ok {
+			primaryParser = strings.TrimSpace(p)
+		}
+		isM3U8 := isDirectHLSURL(ep.PlayURL)
+		isMP4 := isDirectMP4URL(ep.PlayURL)
+		useIframe := ep.Source.SourceType == domain.SourceTypeParserIframe ||
+			primaryParser != "" ||
+			(strings.TrimSpace(ep.PlayURL) != "" && !isM3U8 && !isMP4)
+
+		if useIframe {
+			pb.Mode = "iframe"
+			if primaryParser != "" && !strings.HasPrefix(ep.PlayURL, primaryParser) {
+				pb.IframeURL = primaryParser + ep.PlayURL
+			} else {
+				pb.IframeURL = ep.PlayURL
+			}
+			if rawList, ok := ep.Source.ParserConfig["fallback_parsers"].([]any); ok {
+				for _, item := range rawList {
+					if p, ok := item.(string); ok && strings.TrimSpace(p) != "" {
+						pb.FallbackParsers = append(pb.FallbackParsers, strings.TrimSpace(p)+ep.PlayURL)
+					}
+				}
+			} else if rawStrs, ok := ep.Source.ParserConfig["fallback_parsers"].([]string); ok {
+				for _, p := range rawStrs {
+					if strings.TrimSpace(p) != "" {
+						pb.FallbackParsers = append(pb.FallbackParsers, strings.TrimSpace(p)+ep.PlayURL)
+					}
+				}
+			}
+			// If a parser wraps an already-embeddable share page (/share/ or /s/), also offer direct embed as last fallback
+			lowEpURL := strings.ToLower(ep.PlayURL)
+			if primaryParser != "" && (strings.Contains(lowEpURL, "/share/") || strings.Contains(lowEpURL, "/s/")) {
+				pb.FallbackParsers = append(pb.FallbackParsers, ep.PlayURL)
+			}
+			pb.URL = ""
+		} else if isMP4 {
+			pb.Mode = "mp4"
+		} else {
+			pb.Mode = "hls"
+			if adFilter, ok := ep.Source.ParserConfig["enable_ad_filter"].(bool); ok && adFilter && ep.PlayURL != "" {
+				proxyRaw := "/api/v1/public/proxy/m3u8?url=" + url.QueryEscape(ep.PlayURL)
+				pb.URL = s.signer.SignURL(proxyRaw)
+			}
 		}
 	}
 
@@ -274,4 +294,28 @@ func (s *Service) ResolvePlaybackForUser(ctx context.Context, episodeID int64, v
 		Playback:      pb,
 		NextEpisodeID: nextID,
 	}, nil
+}
+
+func stripURLQuery(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if idx := strings.IndexAny(s, "?#"); idx >= 0 {
+		return s[:idx]
+	}
+	return s
+}
+
+func isDirectHLSURL(raw string) bool {
+	p := stripURLQuery(raw)
+	return strings.HasSuffix(p, ".m3u8") ||
+		strings.Contains(p, ".m3u8") ||
+		strings.Contains(p, "/api/v1/public/hls/") ||
+		strings.Contains(p, "/api/v1/public/proxy/m3u8")
+}
+
+func isDirectMP4URL(raw string) bool {
+	p := stripURLQuery(raw)
+	return strings.HasSuffix(p, ".mp4") ||
+		strings.HasSuffix(p, ".webm") ||
+		strings.HasSuffix(p, ".ogg") ||
+		strings.HasSuffix(p, ".mkv")
 }

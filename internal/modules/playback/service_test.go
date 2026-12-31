@@ -132,4 +132,39 @@ func TestResolvePlaybackMatrixAndPermissions(t *testing.T) {
 	if mUnlocked, err := svc.ResolvePlaybackForUser(ctx, tvodEp.ID, basicUser); err != nil || mUnlocked.Playback.PreviewOnly {
 		t.Fatalf("expected unlocked TVOD playback, err=%v preview=%v", err, mUnlocked)
 	}
+
+	// 6. Auto-detect HTML share pages (/share/..., /s/...) and primary_parser on external_m3u8 + direct .mp4
+	srcShareMisconfigured := domain.PlaySource{
+		Code: "ruyi", Name: "ruyi", SourceType: domain.SourceTypeExternalM3U8, IsEnabled: true,
+		ParserConfig: domain.JSONMap{"mode": "direct_hls"},
+	}
+	srcWithParser := domain.PlaySource{
+		Code: "jlplayer", Name: "jlplayer", SourceType: domain.SourceTypeExternalM3U8, IsEnabled: true,
+		ParserConfig: domain.JSONMap{"mode": "direct_hls", "primary_parser": "https://parse.example.com/?url="},
+	}
+	db.Create(&srcShareMisconfigured)
+	db.Create(&srcWithParser)
+
+	epShare := domain.VideoEpisode{VideoID: vid.ID, SourceID: srcShareMisconfigured.ID, EpisodeNo: 1, Title: "分享页", PlayURL: "https://svip.ryplay14.com/share/abc123"}
+	epMP4 := domain.VideoEpisode{VideoID: vid.ID, SourceID: srcShareMisconfigured.ID, EpisodeNo: 2, Title: "直链MP4", PlayURL: "https://cdn.example.com/movie.mp4?token=1"}
+	epParsed := domain.VideoEpisode{VideoID: vid.ID, SourceID: srcWithParser.ID, EpisodeNo: 1, Title: "解析页", PlayURL: "https://jimaoys93.com/s/xyz"}
+	db.Create(&epShare)
+	db.Create(&epMP4)
+	db.Create(&epParsed)
+
+	mShare, err := svc.ResolvePlayback(ctx, epShare.ID)
+	if err != nil || mShare.Playback.Mode != "iframe" || mShare.Playback.IframeURL != epShare.PlayURL {
+		t.Fatalf("expected share page auto-detected as iframe, got err=%v pb=%+v", err, mShare)
+	}
+	mMP4, err := svc.ResolvePlayback(ctx, epMP4.ID)
+	if err != nil || mMP4.Playback.Mode != "mp4" || mMP4.Playback.URL != epMP4.PlayURL {
+		t.Fatalf("expected .mp4 auto-detected as mp4, got err=%v pb=%+v", err, mMP4)
+	}
+	mParsed, err := svc.ResolvePlayback(ctx, epParsed.ID)
+	if err != nil || mParsed.Playback.Mode != "iframe" || mParsed.Playback.IframeURL != "https://parse.example.com/?url="+epParsed.PlayURL {
+		t.Fatalf("expected primary_parser honored even on external_m3u8, got err=%v pb=%+v", err, mParsed)
+	}
+	if len(mParsed.Playback.FallbackParsers) != 1 || mParsed.Playback.FallbackParsers[0] != epParsed.PlayURL {
+		t.Fatalf("expected direct share url fallback when wrapped by parser, got %+v", mParsed.Playback.FallbackParsers)
+	}
 }

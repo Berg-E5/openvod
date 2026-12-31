@@ -493,7 +493,7 @@ func mountAdminEditorialAndOpsRoutes(adm chi.Router, deps Dependencies, audit au
 			_, _ = w.Write(raw)
 			return
 		}
-		raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "2.0.0")
+		raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "2.0.1")
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, 50001, err.Error())
 			return

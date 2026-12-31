@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"sort"
 	"strings"
 
 	"github.com/Berg-E5/openvod/internal/domain"
@@ -293,6 +294,12 @@ func (s *Service) GetVideoDetail(ctx context.Context, slug string) (*VideoDetail
 	for _, id := range order {
 		lines = append(lines, *groupMap[id])
 	}
+	sort.Slice(lines, func(i, j int) bool {
+		if lines[i].Source.SortOrder != lines[j].Source.SortOrder {
+			return lines[i].Source.SortOrder < lines[j].Source.SortOrder
+		}
+		return lines[i].Source.ID < lines[j].Source.ID
+	})
 
 	var downloads []domain.VideoDownload
 	_ = s.db.WithContext(ctx).

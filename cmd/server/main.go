@@ -297,7 +297,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("OpenVOD CMS v2.0.0 server listening",
+		logger.Info("OpenVOD CMS v2.0.1 server listening",
 			"addr", cfg.App.ListenAddr,
 			"db", cfg.Database.Driver,
 			"cache", cacheStore.Mode(),

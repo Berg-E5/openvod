@@ -380,13 +380,22 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 	if created || rules.AllowsUpdate("episodes") {
 		lines := ParseMacCMSPlaylist(item.VodPlayFrom, item.VodPlayURL)
 		for _, line := range lines {
+			sampleURL := ""
+			if len(line.Episodes) > 0 {
+				sampleURL = line.Episodes[0].URL
+			}
 			var src domain.PlaySource
 			if err := s.db.WithContext(ctx).Where("code = ?", line.SourceCode).First(&src).Error; err == gorm.ErrRecordNotFound {
+				inferredType := inferSourceType(line.SourceCode, sampleURL)
+				parserMode := "direct_hls"
+				if inferredType == domain.SourceTypeParserIframe {
+					parserMode = "iframe"
+				}
 				src = domain.PlaySource{
 					Code:         line.SourceCode,
 					Name:         line.SourceCode,
-					SourceType:   domain.SourceTypeExternalM3U8,
-					ParserConfig: domain.JSONMap{"mode": "direct_hls"},
+					SourceType:   inferredType,
+					ParserConfig: domain.JSONMap{"mode": parserMode},
 					IsEnabled:    true,
 				}
 				if err := s.db.WithContext(ctx).Create(&src).Error; err != nil {
@@ -456,6 +465,26 @@ func splitCSV(raw string) domain.StringSlice {
 		}
 	}
 	return out
+}
+
+func inferSourceType(sourceCode, sampleURL string) string {
+	lowURL := strings.ToLower(strings.TrimSpace(sampleURL))
+	if qIdx := strings.IndexAny(lowURL, "?#"); qIdx >= 0 {
+		lowURL = lowURL[:qIdx]
+	}
+	if strings.HasSuffix(lowURL, ".m3u8") ||
+		strings.Contains(lowURL, ".m3u8") ||
+		strings.HasSuffix(lowURL, ".mp4") ||
+		strings.HasSuffix(lowURL, ".webm") ||
+		strings.HasSuffix(lowURL, ".flv") ||
+		strings.HasSuffix(lowURL, ".mkv") {
+		return domain.SourceTypeExternalM3U8
+	}
+	if strings.Contains(strings.ToLower(strings.TrimSpace(sourceCode)), "m3u8") {
+		return domain.SourceTypeExternalM3U8
+	}
+	// Non-stream URLs (e.g. /share/..., /s/..., web player pages) must play in iframe mode
+	return domain.SourceTypeParserIframe
 }
 
 func initialLetter(title string) string {
