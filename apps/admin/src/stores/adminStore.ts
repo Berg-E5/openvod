@@ -15,6 +15,7 @@ import {
   type CollectRules,
   type CollectSourceItem,
   type CommentItem,
+  type DashboardDiagnostics,
   type DashboardStats,
   type DuplicateGroupItem,
   type FriendLinkItem,
@@ -44,7 +45,7 @@ import {
   type VideoItem,
   type VideoReportItem,
 } from '../api/client';
-import { getNavItem, NAV_ITEMS, type DomainKey, type TabKey } from '../config/navigation';
+import { getNavItem, NAV_ITEMS, type DomainKey, type TabKey, type WorkspaceMode } from '../config/navigation';
 
 export interface ToastItem {
   id: number;
@@ -53,6 +54,7 @@ export interface ToastItem {
 }
 
 const THEME_STORAGE_KEY = 'openvod_admin_theme';
+const WORKSPACE_MODE_KEY = 'openvod_admin_mode';
 
 // --- Global Confirm / Prompt Dialog State ---
 export const confirmState = reactive({
@@ -128,6 +130,20 @@ function parseTabFromHash(): TabKey {
 export const uiTheme = ref<'light' | 'dark'>(
   typeof localStorage !== 'undefined' && localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light',
 );
+export const workspaceMode = ref<WorkspaceMode>(
+  typeof localStorage !== 'undefined' && localStorage.getItem(WORKSPACE_MODE_KEY) === 'pro' ? 'pro' : 'clean',
+);
+
+export function setWorkspaceMode(mode: WorkspaceMode) {
+  workspaceMode.value = mode;
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(WORKSPACE_MODE_KEY, mode);
+  }
+}
+
+export function toggleWorkspaceMode() {
+  setWorkspaceMode(workspaceMode.value === 'clean' ? 'pro' : 'clean');
+}
 export const sidebarCollapsed = ref(false);
 export const mobileMenuOpen = ref(false);
 export const commandPaletteOpen = ref(false);
@@ -192,6 +208,7 @@ export const stats = ref<DashboardStats>({
   media_assets: 0,
   collect_sources: 0,
 });
+export const dashboardDiag = ref<DashboardDiagnostics | null>(null);
 
 export const categories = ref<CategoryItem[]>([]);
 export const categoryTree = ref<CategoryTreeNode[]>([]);
@@ -369,8 +386,9 @@ export async function loadTabData(tab: TabKey, force = false) {
   try {
     switch (tab) {
       case 'dashboard': {
-        const [d, cTree, cl, sa, th, pl, ord, usrs, met] = await Promise.all([
+        const [d, diag, cTree, cl, sa, th, pl, ord, usrs, met] = await Promise.all([
           adminApi.getDashboard(),
+          adminApi.getDashboardDiagnostics().catch(() => null),
           adminApi.listCategoryTree(''),
           adminApi.listCollectLogs(),
           adminApi.getSearchAnalytics(),
@@ -381,6 +399,7 @@ export async function loadTabData(tab: TabKey, force = false) {
           adminApi.getMetricsSummary(),
         ]);
         stats.value = d;
+        dashboardDiag.value = diag;
         categoryTree.value = cTree.items ?? [];
         collectLogs.value = cl.items ?? [];
         hotSearches.value = sa.hot ?? [];
@@ -580,10 +599,14 @@ export async function loadTabData(tab: TabKey, force = false) {
 }
 
 export function navigate(tab: TabKey, syncHash = true) {
+  const nav = getNavItem(tab);
+  if (workspaceMode.value === 'clean' && !nav.core) {
+    setWorkspaceMode('pro');
+    pushToast('info', `已自动切换为「完整模式」以打开 ${nav.label}`);
+  }
   activeTab.value = tab;
   mobileMenuOpen.value = false;
   if (syncHash && typeof window !== 'undefined') {
-    const nav = getNavItem(tab);
     const targetHash = `#/${nav.domain}/${nav.id}`;
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;

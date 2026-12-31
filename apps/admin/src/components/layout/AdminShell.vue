@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import {
   ChevronRight,
   ExternalLink,
+  Layers,
   LogOut,
   Menu,
   Moon,
@@ -11,9 +12,10 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Sun,
 } from 'lucide-vue-next';
-import { DOMAINS, getDomain, getDomainItems, getNavItem, type DomainKey } from '../../config/navigation';
+import { getDomain, getDomainItems, getNavItem, getVisibleDomains, type DomainKey } from '../../config/navigation';
 import {
   activeDomain,
   activeTab,
@@ -27,10 +29,12 @@ import {
   navigate,
   refreshAll,
   refreshing,
+  setWorkspaceMode,
   sidebarCollapsed,
   sseConnected,
   toggleUITheme,
   uiTheme,
+  workspaceMode,
 } from '../../stores/adminStore';
 import BaseConfirm from '../ui/BaseConfirm.vue';
 import CommandPalette from '../ui/CommandPalette.vue';
@@ -39,13 +43,22 @@ import ToastStack from '../ui/ToastStack.vue';
 
 const userMenuOpen = ref(false);
 
+const visibleDomains = computed(() => getVisibleDomains(workspaceMode.value));
 const currentDomainConfig = computed(() => getDomain(activeDomain.value));
 const currentNavItem = computed(() => getNavItem(activeTab.value));
-const currentSubItems = computed(() => getDomainItems(activeDomain.value));
+const currentSubItems = computed(() => getDomainItems(activeDomain.value, workspaceMode.value));
 
 function switchDomain(domainId: DomainKey) {
+  const items = getDomainItems(domainId, workspaceMode.value);
   const dom = getDomain(domainId);
-  navigate(dom.defaultTab);
+  navigate(items[0]?.id ?? dom.defaultTab);
+}
+
+function changeWorkspaceMode(mode: 'clean' | 'pro') {
+  setWorkspaceMode(mode);
+  if (mode === 'clean' && !getNavItem(activeTab.value).core) {
+    navigate('dashboard');
+  }
 }
 </script>
 
@@ -67,13 +80,13 @@ function switchDomain(domainId: DomainKey) {
           </span>
           <span class="brand-text">
             <strong>OpenVOD</strong>
-            <span class="brand-ver">v2.0</span>
+            <span class="brand-ver">v2.1</span>
           </span>
         </button>
 
         <nav class="domain-nav" aria-label="一级业务域">
           <button
-            v-for="dom in DOMAINS"
+            v-for="dom in visibleDomains"
             :key="dom.id"
             type="button"
             class="domain-tab"
@@ -167,7 +180,7 @@ function switchDomain(domainId: DomainKey) {
         <!-- Mobile domain switcher inside drawer -->
         <div class="mobile-domain-list mobile-only">
           <button
-            v-for="dom in DOMAINS"
+            v-for="dom in visibleDomains"
             :key="dom.id"
             type="button"
             class="mobile-dom-pill"
@@ -195,10 +208,41 @@ function switchDomain(domainId: DomainKey) {
         </nav>
 
         <div v-if="!sidebarCollapsed" class="sidebar-foot">
+          <div class="mode-switch" role="group" aria-label="工作区模式切换">
+            <button
+              type="button"
+              class="mode-btn"
+              :class="{ active: workspaceMode === 'clean' }"
+              title="精简核心模式：聚焦日常高频的 13 个核心页面"
+              @click="changeWorkspaceMode('clean')"
+            >
+              <Sparkles :size="12" /> 精简模式
+            </button>
+            <button
+              type="button"
+              class="mode-btn"
+              :class="{ active: workspaceMode === 'pro' }"
+              title="完整专业模式：展示含会员商业、插件沙箱在内的全部 24 个页面"
+              @click="changeWorkspaceMode('pro')"
+            >
+              <Layers :size="12" /> 完整模式
+            </button>
+          </div>
           <div class="sidebar-tip">
             <span>快捷检索</span>
             <kbd>Ctrl+K</kbd>
           </div>
+        </div>
+        <div v-else class="sidebar-foot-mini">
+          <button
+            type="button"
+            class="btn text icon-only sm"
+            :title="workspaceMode === 'clean' ? '当前：精简模式（点击切换完整模式）' : '当前：完整模式（点击切换精简模式）'"
+            @click="changeWorkspaceMode(workspaceMode === 'clean' ? 'pro' : 'clean')"
+          >
+            <Sparkles v-if="workspaceMode === 'clean'" :size="15" />
+            <Layers v-else :size="15" />
+          </button>
         </div>
       </aside>
 
@@ -544,6 +588,50 @@ function switchDomain(domainId: DomainKey) {
 .sidebar-foot {
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sidebar-foot-mini {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: center;
+}
+.mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+.mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  white-space: nowrap;
+}
+.mode-btn:hover {
+  color: var(--text-primary);
+}
+.mode-btn.active {
+  background: var(--bg-surface);
+  color: var(--brand);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .sidebar-tip {
   display: flex;

@@ -76,6 +76,73 @@ export interface DashboardStats {
   loaded_plugins?: PluginManifest[];
 }
 
+export interface DashboardOnboarding {
+  has_site_brand: boolean;
+  has_collect_sources: boolean;
+  has_videos: boolean;
+  has_optimized_sources: boolean;
+  active_theme_id: string;
+  site_name: string;
+}
+
+export interface DashboardDiagSummary {
+  raw_play_sources: number;
+  dead_play_sources: number;
+  unprobed_play_sources: number;
+  unmapped_collect_sources: number;
+  no_episodes_videos: number;
+  empty_poster_videos: number;
+  open_reports: number;
+  open_requests: number;
+}
+
+export interface DashboardAlert {
+  id: string;
+  severity: 'warning' | 'info';
+  title: string;
+  detail: string;
+  action_label: string;
+  action_type: 'smart_optimize' | 'navigate';
+  target_tab: string;
+}
+
+export interface DashboardDiagnostics {
+  onboarding: DashboardOnboarding;
+  summary: DashboardDiagSummary;
+  alerts: DashboardAlert[];
+}
+
+export interface SmartOptimizeItemResult {
+  id: number;
+  code: string;
+  old_name: string;
+  new_name: string;
+  renamed: boolean;
+  old_source_type: string;
+  source_type: string;
+  type_fixed: boolean;
+  episode_count: number;
+  sample_url?: string;
+  health_status: 'healthy' | 'degraded' | 'dead' | 'empty' | 'untested';
+  latency_ms: number;
+  http_status: number;
+  error_msg?: string;
+  sort_order: number;
+  is_enabled: boolean;
+}
+
+export interface SmartOptimizeReport {
+  total: number;
+  renamed: number;
+  type_fixed: number;
+  healthy: number;
+  degraded: number;
+  dead: number;
+  empty: number;
+  disabled: number;
+  items: SmartOptimizeItemResult[];
+}
+
 export interface CategoryItem {
   id: number;
   parent_id: number;
@@ -676,8 +743,9 @@ export const adminApi = {
     apiFetch<LoginResponse>('/auth/login', { method: 'POST', body: JSON.stringify({ identifier, password, totp_code }) }, false),
   me: () => apiFetch<AdminUser>('/auth/me'),
 
-  // Dashboard
+  // Dashboard & V2.1 Smart Diagnostics
   getDashboard: () => apiFetch<DashboardStats>('/admin/dashboard'),
+  getDashboardDiagnostics: () => apiFetch<DashboardDiagnostics>('/admin/dashboard/diagnostics'),
 
   // Categories (V1.4 MacCMS-Grade Tree, Edit, Inline Batch Save, Transfer Data, Status Toggle)
   listCategories: () => apiFetch<{ items: CategoryItem[] }>('/admin/categories'),
@@ -749,6 +817,16 @@ export const adminApi = {
     apiFetch<{ affected: number }>('/admin/play-sources/batch', { method: 'POST', body: JSON.stringify(payload) }),
   savePlaySourcesSort: (items: { id: number; sort_order: number }[]) =>
     apiFetch<{ updated: number }>('/admin/play-sources/sort', { method: 'PUT', body: JSON.stringify({ items }) }),
+  smartOptimizePlaySources: (payload?: {
+    auto_rename?: boolean;
+    auto_probe?: boolean;
+    auto_sort?: boolean;
+    auto_disable_dead?: boolean;
+  }) =>
+    apiFetch<SmartOptimizeReport>('/admin/play-sources/smart-optimize', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
 
   // MacCMS Collector
   listCollectSources: () => apiFetch<{ items: CollectSourceItem[] }>('/admin/collect/sources'),

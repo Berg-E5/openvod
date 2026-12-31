@@ -51,6 +51,22 @@ const allItems = computed<PaletteAction[]>(() => {
   // 2. Quick Operations
   const quickOps: PaletteAction[] = [
     {
+      id: 'op:smart-optimize',
+      group: '快捷操作',
+      title: '一键美化播放线路名并测速优选排序',
+      subtitle: 'POST /api/v1/admin/play-sources/smart-optimize',
+      icon: 'Zap',
+      run: async () => {
+        try {
+          const r = await adminApi.smartOptimizePlaySources({ auto_rename: true, auto_probe: true, auto_sort: true });
+          toastSuccess(`智能优选完成：美化 ${r.renamed} 条名称，健康 ${r.healthy} 条`);
+          void refreshAll();
+        } catch (err) {
+          toastError(err);
+        }
+      },
+    },
+    {
       id: 'op:refresh',
       group: '快捷操作',
       title: '刷新全站控制台数据',

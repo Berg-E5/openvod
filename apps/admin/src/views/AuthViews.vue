@@ -128,16 +128,16 @@ async function handleLogin() {
           </span>
           <div>
             <strong>OpenVOD CMS</strong>
-            <span class="tag blue" style="margin-left:8px">v2.0</span>
+            <span class="tag blue" style="margin-left:8px">v2.1</span>
           </div>
         </div>
         <h2>现代化开源影视内容管理控制台</h2>
-        <p class="brand-desc">面向专业站长与开发者的 Go + Vue 3 工业级中后台，轻快明亮、高密度高效运维。</p>
+        <p class="brand-desc">面向专业站长与开发者的 Go + Vue 3 工业级中后台，把复杂留给系统，把简单留给站长。</p>
         <ul class="feature-list">
-          <li><CheckCircle2 :size="16" /> 采集中心一体化：全源一键采当天、可视化定时计划、内置资源库与实时进度条</li>
-          <li><CheckCircle2 :size="16" /> 双模剧集编辑器（批量文本 ↔ 表格）、一键校正集号/倒序、回收站与图片直传</li>
-          <li><CheckCircle2 :size="16" /> 站长急救箱：全库数据批量替换（预览命中数）、播放线路批处理与跨主题全局设置</li>
-          <li><CheckCircle2 :size="16" /> 5 套官方主题零重启切换 + 模板文件在线热编辑，单二进制即开即用</li>
+          <li><CheckCircle2 :size="16" /> 智能线路测速优选与一键美化：告别 rym3u8 原始代号，自动按延迟置顶最快 HLS 线路</li>
+          <li><CheckCircle2 :size="16" /> 自适应精简 / 完整工作区 + 3 步开站引导与智能健康诊断，零门槛高效上手</li>
+          <li><CheckCircle2 :size="16" /> 采集中心一体化、双模剧集编辑器、回收站、全库数据替换急救箱与跨主题全局设置</li>
+          <li><CheckCircle2 :size="16" /> 5 套官方主题零重启切换 + 模板在线编辑，支持游客继续观看、关灯影院与断线无感切源</li>
         </ul>
       </section>
 

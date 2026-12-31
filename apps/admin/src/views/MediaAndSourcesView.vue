@@ -9,9 +9,10 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
 } from 'lucide-vue-next';
-import { adminApi, type DuplicateGroupItem, type MediaAssetItem, type PlaySourceItem } from '../api/client';
+import { adminApi, type DuplicateGroupItem, type MediaAssetItem, type PlaySourceItem, type SmartOptimizeReport } from '../api/client';
 import {
   activeTab,
   confirmAction,
@@ -33,10 +34,56 @@ import {
 import BaseDrawer from '../components/ui/BaseDrawer.vue';
 import BaseSwitch from '../components/ui/BaseSwitch.vue';
 
-// --- Play Sources + V2.0 Batch Player Maintenance ---
+// --- Play Sources + V2.0 Batch Player Maintenance + V2.1 Smart Optimizer ---
 const selectedPSIds = ref<number[]>([]);
 const savingSort = ref(false);
+const optimizingSources = ref(false);
+const autoDisableDead = ref(false);
+const lastOptimizeReport = ref<SmartOptimizeReport | null>(null);
 const psForm = reactive({ code: '', name: '', source_type: 'external_m3u8', primary_parser: '', fallback_parsers_text: '' });
+
+async function runSmartOptimizeSources() {
+  if (optimizingSources.value) return;
+  optimizingSources.value = true;
+  try {
+    const rep = await adminApi.smartOptimizePlaySources({
+      auto_rename: true,
+      auto_probe: true,
+      auto_sort: true,
+      auto_disable_dead: autoDisableDead.value,
+    });
+    lastOptimizeReport.value = rep;
+    toastSuccess(
+      `智能优选完成：美化 ${rep.renamed} 条名称，修复 ${rep.type_fixed} 条类型，健康 ${rep.healthy} 条 / 偏慢 ${rep.degraded} 条 / 失效 ${rep.dead} 条`,
+    );
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  } finally {
+    optimizingSources.value = false;
+  }
+}
+
+function sourceHealthMeta(ps: PlaySourceItem): { label: string; cls: string; title: string } {
+  const cfg = (ps.parser_config ?? {}) as Record<string, unknown>;
+  const status = String(cfg.health_status ?? '');
+  const ms = Number(cfg.last_latency_ms ?? 0);
+  const err = String(cfg.last_error ?? '');
+  const checkedAt = cfg.last_checked_at ? ` · 检测于 ${new Date(String(cfg.last_checked_at)).toLocaleString()}` : '';
+  if (status === 'healthy') {
+    return { label: ms > 0 ? `健康 · ${ms}ms` : '健康', cls: 'green', title: `播放流畅${checkedAt}` };
+  }
+  if (status === 'degraded') {
+    return { label: ms > 0 ? `偏慢 · ${ms}ms` : '异常', cls: 'amber', title: `${err || '响应较慢或非标准 M3U8'}${checkedAt}` };
+  }
+  if (status === 'dead') {
+    return { label: '失效', cls: 'red', title: `${err || '探测超时或 4xx/5xx'}${checkedAt}` };
+  }
+  if (status === 'empty') {
+    return { label: '空线路', cls: '', title: '当前库内暂无关联剧集' };
+  }
+  return { label: '未测速', cls: '', title: '点击右上角“智能测速优选”检测延迟' };
+}
 
 function toggleAllPS(e: Event) {
   const checked = (e.target as HTMLInputElement).checked;
@@ -159,6 +206,7 @@ function openEditPS(ps: PlaySourceItem) {
 async function saveEditPS() {
   try {
     const fallbacks = psEdit.fallback_parsers_text.split('\n').map((s) => s.trim()).filter(Boolean);
+    const prevCfg = ((editingPS.value?.parser_config ?? {}) as Record<string, unknown>);
     await adminApi.updatePlaySource(psEdit.id, {
       name: psEdit.name.trim(),
       source_type: psEdit.source_type,
@@ -166,6 +214,7 @@ async function saveEditPS() {
       is_enabled: psEdit.is_enabled,
       remarks: psEdit.remarks.trim(),
       parser_config: {
+        ...prevCfg,
         mode: psEdit.source_type === 'parser_iframe' ? 'iframe' : 'direct_hls',
         primary_parser: psEdit.primary_parser.trim(),
         fallback_parsers: fallbacks,
@@ -322,21 +371,38 @@ async function runProbe() {
 </script>
 
 <template>
-  <!-- 1. Play Sources + V2.0 Batch Player Maintenance -->
+  <!-- 1. Play Sources + V2.0 Batch Player Maintenance + V2.1 Smart Optimizer -->
   <section v-if="activeTab === 'sources'">
     <div class="page-head">
       <div class="page-title-wrap">
-        <h1>播放线路与批量解析维护</h1>
-        <p>支持批量启停、批量改解析接口、批量清空失效线路剧集、行内排序一键保存与去广告。</p>
+        <h1>播放线路与智能优选</h1>
+        <p>一键美化原始采集代号、并发实测延迟并置顶最快 HLS 线路，同时支持批量解析维护与去广告。</p>
       </div>
       <div class="ops">
-        <button type="button" class="btn secondary" @click="navigate('seo_ops')">
-          <ArrowRightLeft :size="14" /> 批量替换播放域名
+        <BaseSwitch v-model="autoDisableDead" size="sm" label="自动停用失效线路" />
+        <button type="button" class="btn primary" :disabled="optimizingSources" @click="runSmartOptimizeSources">
+          <Sparkles :size="14" /> {{ optimizingSources ? '测速优选中...' : '智能测速优选与美化线路名' }}
         </button>
-        <button type="button" class="btn primary" :disabled="savingSort" @click="saveAllPSSort">
-          <Save :size="14" /> {{ savingSort ? '保存中...' : '保存全部排序' }}
+        <button type="button" class="btn secondary" @click="navigate('seo_ops')">
+          <ArrowRightLeft :size="14" /> 批量替换域名
+        </button>
+        <button type="button" class="btn secondary" :disabled="savingSort" @click="saveAllPSSort">
+          <Save :size="14" /> {{ savingSort ? '保存中...' : '保存排序' }}
         </button>
       </div>
+    </div>
+
+    <div v-if="lastOptimizeReport" class="batch-bar" style="justify-content:space-between">
+      <span>
+        <strong>本次智能优选报告：</strong>
+        共检测 <span class="num">{{ lastOptimizeReport.total }}</span> 条线路 ·
+        美化命名 <strong class="num">{{ lastOptimizeReport.renamed }}</strong> 条 ·
+        修复类型 <strong class="num">{{ lastOptimizeReport.type_fixed }}</strong> 条 ·
+        健康 <span class="tag green num">{{ lastOptimizeReport.healthy }}</span> ·
+        偏慢 <span class="tag amber num">{{ lastOptimizeReport.degraded }}</span> ·
+        失效 <span class="tag red num">{{ lastOptimizeReport.dead }}</span>
+      </span>
+      <button type="button" class="btn text sm" @click="lastOptimizeReport = null">关闭</button>
     </div>
 
     <form class="toolbar" @submit.prevent="addPlaySource">
@@ -371,6 +437,7 @@ async function runProbe() {
             <th>Code</th>
             <th>线路名称</th>
             <th>类型</th>
+            <th>健康与延迟</th>
             <th style="width:92px">排序（可改）</th>
             <th>启用</th>
             <th>去广告 / 解析 / 提示横幅</th>
@@ -382,8 +449,18 @@ async function runProbe() {
             <td><input v-model="selectedPSIds" type="checkbox" :value="ps.id" /></td>
             <td><code>#{{ ps.id }}</code></td>
             <td><code>{{ ps.code }}</code></td>
-            <td><strong>{{ ps.name }}</strong></td>
+            <td>
+              <strong>{{ ps.name }}</strong>
+              <small v-if="ps.parser_config?.episode_count" style="display:block;font-size:11px;color:var(--text-muted)">
+                {{ Number(ps.parser_config.episode_count).toLocaleString() }} 条剧集
+              </small>
+            </td>
             <td><span class="tag blue">{{ ps.source_type }}</span></td>
+            <td>
+              <span class="tag num" :class="sourceHealthMeta(ps).cls" :title="sourceHealthMeta(ps).title">
+                {{ sourceHealthMeta(ps).label }}
+              </span>
+            </td>
             <td><input v-model.number="ps.sort_order" type="number" class="cell-input num" style="width:70px" /></td>
             <td><BaseSwitch :model-value="ps.is_enabled" size="sm" @update:model-value="(val) => togglePS(ps, val)" /></td>
             <td class="mono-truncate">
