@@ -80,7 +80,7 @@ function changeWorkspaceMode(mode: 'clean' | 'pro') {
           </span>
           <span class="brand-text">
             <strong>OpenVOD</strong>
-            <span class="brand-ver">v2.1</span>
+            <span class="brand-ver">v2.2</span>
           </span>
         </button>
 

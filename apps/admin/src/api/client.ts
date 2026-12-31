@@ -478,6 +478,19 @@ export interface SitePopupConfig {
   button_text: string;
 }
 
+export interface AppClientConfig {
+  app_name: string;
+  latest_version: string;
+  min_version: string;
+  force_update: boolean;
+  android_download_url: string;
+  ios_download_url: string;
+  release_notes: string;
+  backup_domains: string[];
+  announcement: string;
+  splash_image_url: string;
+}
+
 export interface DuplicateGroupItem {
   normalized_title: string;
   count: number;
@@ -1162,6 +1175,9 @@ export const adminApi = {
   getSiteConfig: () => apiFetch<SiteConfig>('/admin/site/config'),
   saveSiteConfig: (cfg: SiteConfig) =>
     apiFetch<SiteConfig>('/admin/site/config', { method: 'PUT', body: JSON.stringify(cfg) }),
+  getAppConfig: () => apiFetch<AppClientConfig>('/admin/app/config'),
+  saveAppConfig: (cfg: AppClientConfig) =>
+    apiFetch<AppClientConfig>('/admin/app/config', { method: 'PUT', body: JSON.stringify(cfg) }),
   dataReplace: (payload: { table: string; field: string; search: string; replace: string; dry_run: boolean }) =>
     apiFetch<DataReplaceResult>('/admin/ops/data-replace', { method: 'POST', body: JSON.stringify(payload) }),
   listThemeFiles: (themeId: string) =>

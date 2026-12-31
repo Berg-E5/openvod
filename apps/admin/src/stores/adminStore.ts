@@ -7,6 +7,7 @@ import {
   type AdSlotItem,
   type AdminMemberItem,
   type AdminUser,
+  type AppClientConfig,
   type ArticleItem,
   type AuditLogItem,
   type CategoryItem,
@@ -291,6 +292,18 @@ export const siteConfig = reactive<SiteConfig>({
   footer_code: '',
   footer_copyright: '',
 });
+export const appConfig = reactive<AppClientConfig>({
+  app_name: 'OpenVOD',
+  latest_version: '2.2.0',
+  min_version: '1.0.0',
+  force_update: false,
+  android_download_url: '',
+  ios_download_url: '',
+  release_notes: '',
+  backup_domains: [],
+  announcement: '',
+  splash_image_url: '',
+});
 
 export const memberGroups = ref<MemberGroupItem[]>([]);
 export const pointLogs = ref<PointLogItem[]>([]);
@@ -542,13 +555,15 @@ export async function loadTabData(tab: TabKey, force = false) {
         break;
       }
       case 'operations': {
-        const [sc, gov, pop, fls] = await Promise.all([
+        const [sc, ac, gov, pop, fls] = await Promise.all([
           adminApi.getSiteConfig(),
+          adminApi.getAppConfig(),
           adminApi.getGovernance(),
           adminApi.getSitePopup(),
           adminApi.listLinks(),
         ]);
         Object.assign(siteConfig, sc);
+        Object.assign(appConfig, ac);
         Object.assign(governance, gov);
         Object.assign(sitePopup, pop);
         friendLinks.value = fls.items ?? [];

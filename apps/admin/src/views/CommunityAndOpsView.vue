@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Save,
   Send,
+  Smartphone,
   Trash2,
   Upload,
   Zap,
@@ -20,6 +21,7 @@ import {
 import { adminApi, type DataReplaceResult, type GovernanceConfig, type GuestbookItem } from '../api/client';
 import {
   activeTab,
+  appConfig,
   comments,
   confirmAction,
   friendLinks,
@@ -254,9 +256,31 @@ async function handleRestoreFile(ev: Event) {
   }
 }
 
-// --- Operations: Global Site Settings, UGC Governance, Site Popup, Links, SMTP & Global Keys ---
-const opsTab = ref<'site' | 'gov' | 'popup' | 'links' | 'smtp' | 'keys'>('site');
+// --- Operations: Global Site Settings, Mobile App Release, UGC Governance, Site Popup, Links, SMTP & Global Keys ---
+const opsTab = ref<'site' | 'app' | 'gov' | 'popup' | 'links' | 'smtp' | 'keys'>('site');
 const uploadingSiteImg = ref<'' | 'logo' | 'favicon'>('');
+const backupDomainsText = ref('');
+watch(
+  () => appConfig.backup_domains,
+  (list) => {
+    backupDomainsText.value = (list ?? []).join('\n');
+  },
+  { immediate: true, deep: true },
+);
+
+async function saveAppCfg() {
+  try {
+    const domains = backupDomainsText.value
+      .split(/[\r\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const saved = await adminApi.saveAppConfig({ ...appConfig, backup_domains: domains });
+    Object.assign(appConfig, saved);
+    toastSuccess('移动端 App 发行配置已保存，下载页 /app 与客户端更新接口即时生效！');
+  } catch (err) {
+    toastError(err);
+  }
+}
 const testEmailTo = ref('');
 const sendingTestMail = ref(false);
 
@@ -609,6 +633,7 @@ async function saveKeys() {
       </div>
       <div class="seg-tabs" style="margin:0;flex-wrap:wrap">
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'site' }" @click="opsTab = 'site'">站点基础设置</button>
+        <button type="button" class="seg-tab" :class="{ active: opsTab === 'app' }" @click="opsTab = 'app'">移动端 App 发布</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'gov' }" @click="opsTab = 'gov'">UGC 与安全治理</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'popup' }" @click="opsTab = 'popup'">防失联弹窗</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'links' }" @click="opsTab = 'links'">友情链接</button>
@@ -673,6 +698,53 @@ async function saveKeys() {
           </label>
           <label class="field">页脚统计代码（51.la / Google Analytics / Umami / 客服 JS）
             <textarea v-model="siteConfig.footer_code" rows="4" style="font-family:var(--font-mono)" placeholder='<script defer src="https://umami.example.com/script.js"></script>' />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- V2.2 Native Mobile App Release & Anti-Blocking Config -->
+    <div v-else-if="opsTab === 'app'" class="card">
+      <div class="card-header">
+        <h3 class="card-title"><Smartphone :size="15" /> 原生 Flutter App 版本发行与防失联配置</h3>
+        <div class="ops">
+          <a href="/app" target="_blank" class="btn secondary sm">打开 /app 下载页 <ExternalLink :size="12" /></a>
+          <button v-if="isSuperAdmin" type="button" class="btn primary sm" @click="saveAppCfg"><Save :size="13" /> 保存 App 配置</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="batch-bar" style="margin-bottom:16px">
+          <span>支持 Android 原生 Flutter APK 自动检查更新、防失联多域名探测，以及 iOS 免签极速版（<code>/app/ios.mobileconfig</code>）一键安装。</span>
+        </div>
+        <div class="form-grid">
+          <label class="field">App 显示名称
+            <input v-model="appConfig.app_name" placeholder="如：光影点播 / LumaVOD" />
+          </label>
+          <label class="field">当前最新版本号 (latest_version)
+            <input v-model="appConfig.latest_version" placeholder="如：2.2.0" />
+          </label>
+          <label class="field">最低兼容版本（低于此版本强制升级）
+            <input v-model="appConfig.min_version" placeholder="如：1.0.0" />
+          </label>
+          <label class="field">Android APK 直链下载地址
+            <input v-model="appConfig.android_download_url" placeholder="https://lumavod.com/media/app/lumavod-v2.2.0.apk" />
+          </label>
+          <label class="field">iOS 下载地址（留空自动启用内置免签描述文件）
+            <input v-model="appConfig.ios_download_url" placeholder="留空默认 /app/ios.mobileconfig" />
+          </label>
+          <label class="field">App 顶部公告横幅（选填）
+            <input v-model="appConfig.announcement" placeholder="如：欢迎使用原生版，画质更清晰！" />
+          </label>
+        </div>
+        <div class="switch-grid" style="margin-top:14px">
+          <BaseSwitch v-model="appConfig.force_update" label="开启强制更新（旧版本启动时必须升级）" />
+        </div>
+        <div class="form-grid" style="margin-top:14px">
+          <label class="field">版本更新说明 (Release Notes)
+            <textarea v-model="appConfig.release_notes" rows="4" placeholder="1. 原生 ExoPlayer/AVPlayer 硬解播放&#10;2. 支持手势调进度与实时弹幕" />
+          </label>
+          <label class="field">防失联备用 API 域名列表（每行一个）
+            <textarea v-model="backupDomainsText" rows="4" style="font-family:var(--font-mono)" placeholder="https://lumavod.com&#10;https://backup.lumavod.com" />
           </label>
         </div>
       </div>
