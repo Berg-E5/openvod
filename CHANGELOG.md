@@ -1,5 +1,25 @@
 # Changelog
 
+## v2.2.0 (2026-12-31) — 官方原生 Flutter 影视 App (`apps/mobile`) 与站内 App 发行下载中心
+
+在 5 套官方 SSR 主题与 Headless Next.js 之外，正式推出 **OpenVOD 官方原生 Flutter 客户端** 及配套后端发行闭环：
+
+### 1. 官方原生 Flutter 影院 App (`apps/mobile`)
+- **原生硬件解码影院播放器 (`CinemaVideoPlayer`)**：基于 Flutter 官方 `video_player`（Android Google Media3 **ExoPlayer** / iOS **AVPlayer**）原生硬解 `.m3u8` / `.mp4`；遇到 `parser_iframe` 网页分享线路自动无缝回退至内嵌 `WebViewWidget` 播放（支持多解析源一键切换）。
+- **商业级移动端观影手势与弹幕**：支持单/双击控制、左滑柔光亮度、右滑音量、横滑精准进度预览、**长按屏幕 2.0x 极速倍速**、屏幕锁定防误触、横竖屏全屏切换、跳过片头、**原生实时弹幕轨道与发射**，以及 **10 秒加载超时自动切换备用线路 (Auto-Failover)**。
+- **完整业务闭环**：首页（轮播焦点 + 游客/会员「继续观看」横滑进度带 + 分区推荐）、片库筛选（分类/排序/触底分页）、热播榜、搜索（热搜词 + 本地历史）、影片详情（多线路 Tab + 正倒序 + 长剧集快搜 + 收藏 + 顶踩 + 影评）、我的中心（登录/注册/每日签到/卡密兑换/本地续播与收藏/检查版本更新/自定义站点节点切换）。
+- **防失联多域名自愈**：启动自动拉取 `/api/v1/public/app/config` 同步备用 API 域名，主域名不可达时自动故障转移。
+
+### 2. 后端 App 发行下载中心、iOS 免签描述文件与管理后台配置
+- **站内官方 App 下载落地页 (`GET /app`)**：全主题通用暗夜影院下载页，内置手机扫码二维码、Android 原生 APK 直连下载按钮、版本号与更新日志展示，并在全部 5 套官方主题导航栏新增 `App` 入口。
+- **iOS 免签极速版 (`GET /app/ios.mobileconfig`)**：动态生成标准 Apple WebClip 描述文件（确定性 UUID 升级不重复），iPhone 无需 App Store 审核即可全屏安装到桌面、免费永不掉签。
+- **后台可视化 App 版本与防失联配置 (`GET/PUT /api/v1/admin/app/config`)**：在「站点设置与治理 → 移动端 App 发布」中一键管理最新版本号、强制更新开关、APK 直链、防失联备用域名与 App 顶部公告。
+
+### 3. GitHub Actions 云端自动编译签名 Android APK
+- 新增 `.github/workflows/mobile-apk.yml`（支持手动触发自定义站名/域名/包名出包）并在 `release.yml` 自动集成：每次发布自动运行 `flutter analyze`、`flutter test`、生成绯红影院多分辨率启动图标并产出可直接安装的 `openvod-android-v2.2.0.apk` 附带至 Release。
+
+---
+
 ## v2.1.0 (2026-12-31) — 现代智能体验与零负担运维升级版（智能线路测速优选 / 自适应精简后台 / 影院级游客续播与关灯模式）
 
 从“机械照搬传统 PHP 表单”转向**“把复杂留给系统，把简单留给站长和观众”**的现代产品体验升级：

@@ -1,7 +1,7 @@
 # OpenVOD CMS
 
 <p align="center">
-  <strong>现代化开源影视内容管理系统（Go + Vue 3 + Next.js + PostgreSQL / MySQL / SQLite + Redis）</strong>
+  <strong>现代化开源影视内容管理系统（Go + Vue 3 + Next.js + Flutter 原生 App + PostgreSQL / MySQL / SQLite + Redis）</strong>
 </p>
 
 <p align="center">
