@@ -31,9 +31,9 @@
       <p class="synopsis">{{ detail.Video.Synopsis }}</p>
       <div class="detail-actions">
         {% if detail.PlayLines and detail.PlayLines.0.Episodes %}
-          <a class="cta-btn" href="/play/{{ detail.PlayLines.0.Episodes.0.ID }}">
+          <a id="primary-play-cta" class="cta-btn" href="/play/{{ detail.PlayLines.0.Episodes.0.ID }}">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-            立即播放
+            <span id="primary-play-label">立即播放</span>
           </a>
           <button id="create-party-btn" type="button" class="ghost-btn" data-ep="{{ detail.PlayLines.0.Episodes.0.ID }}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -60,7 +60,8 @@
   <section class="section">
     <div class="section-head" style="margin-bottom:14px">
       <h2>播放线路与选集</h2>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="detail-ep-filter" type="search" class="ep-filter-input hidden" placeholder="输入集数快搜，如 15" aria-label="快速筛选剧集" />
         <button id="ep-sort-toggle" type="button" class="ghost-btn sm-btn">倒序排列 ↓</button>
       </div>
     </div>
@@ -267,14 +268,63 @@
     });
   }
 
+  // V2.1: Guest-friendly Continue Watching resume CTA + smart episode quick-filter (>24 eps)
+  (function () {
+    try {
+      const list = JSON.parse(localStorage.getItem('openvod_recent_watches') || '[]');
+      const hit = Array.isArray(list) ? list.find((x) => x && Number(x.video_id) === Number(videoId)) : null;
+      if (hit && hit.episode_id) {
+        const cta = document.getElementById('primary-play-cta');
+        const label = document.getElementById('primary-play-label');
+        if (cta && label) {
+          cta.href = '/play/' + hit.episode_id;
+          let txt = '继续观看 · ' + (hit.episode_title || '上次剧集');
+          if (hit.progress_sec >= 10) {
+            const m = Math.floor(hit.progress_sec / 60);
+            const s = String(hit.progress_sec % 60).padStart(2, '0');
+            txt += ` (${m}:${s})`;
+          }
+          label.textContent = txt;
+        }
+        const epLink = document.querySelector(`.ep-btn[href="/play/${hit.episode_id}"]`);
+        if (epLink) epLink.classList.add('last-watched');
+      }
+    } catch {}
+  })();
+
+  function syncDetailEpFilterVisibility() {
+    const inp = document.getElementById('detail-ep-filter');
+    if (!inp) return;
+    const activePane = document.querySelector('.line-pane:not(.hidden)');
+    const count = activePane ? activePane.querySelectorAll('.ep-btn').length : 0;
+    inp.classList.toggle('hidden', count <= 24);
+    inp.value = '';
+    document.querySelectorAll('.line-pane .ep-btn').forEach((b) => b.classList.remove('hidden'));
+  }
+
   // V1.3: Line Tab Switcher, Episode Asc/Desc Reverse, Up/Down Votes & Point Unlock
   document.querySelectorAll('.line-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       const idx = tab.dataset.lineIdx;
       document.querySelectorAll('.line-tab').forEach((t) => t.classList.toggle('active', t === tab));
       document.querySelectorAll('.line-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.linePane !== idx));
+      syncDetailEpFilterVisibility();
     });
   });
+
+  const detailFilterInput = document.getElementById('detail-ep-filter');
+  if (detailFilterInput) {
+    detailFilterInput.addEventListener('input', () => {
+      const kw = detailFilterInput.value.trim().toLowerCase();
+      const activePane = document.querySelector('.line-pane:not(.hidden)');
+      if (!activePane) return;
+      activePane.querySelectorAll('.ep-btn').forEach((btn) => {
+        const match = !kw || btn.textContent.toLowerCase().includes(kw);
+        btn.classList.toggle('hidden', !match);
+      });
+    });
+    syncDetailEpFilterVisibility();
+  }
 
   const sortBtn = document.getElementById('ep-sort-toggle');
   if (sortBtn) {

@@ -13,16 +13,22 @@
         <a href="/video/{{ manifest.VideoSlug }}">← 返回详情</a>
         <h1>{{ manifest.VideoTitle }} · {{ manifest.EpisodeTitle }}</h1>
         <span class="badge">{{ manifest.SourceName }}</span>
+        <button id="lights-toggle-btn" type="button" class="ghost-btn" style="padding:5px 12px;font-size:13px" title="快捷键 L">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <span>关灯</span>
+        </button>
         <button id="start-party-btn" type="button" class="ghost-btn" style="padding:5px 12px;font-size:13px">一起看</button>
         <button id="open-report-btn" type="button" class="ghost-btn" style="padding:5px 12px;font-size:13px">报错反馈</button>
         {% if manifest.NextEpisodeID > 0 %}
-          <a class="next-ep-btn" href="/play/{{ manifest.NextEpisodeID }}">下一集 →</a>
+          <a id="next-ep-link" class="next-ep-btn" href="/play/{{ manifest.NextEpisodeID }}" title="快捷键 N">下一集 →</a>
         {% endif %}
       {% else %}
         <a href="/">← 返回首页</a>
         <h1>VIP 专享剧集</h1>
       {% endif %}
     </div>
+
+    <div id="cinema-backdrop" class="cinema-backdrop hidden" title="点击或按 Esc / L 恢复开灯"></div>
 
     <div id="play-tip-banner" class="hidden" style="margin:8px 0 10px;padding:9px 14px;border-radius:10px;background:rgba(229,9,20,0.12);border:1px solid rgba(229,9,20,0.32);color:#fecdd3;font-size:13px"></div>
 
@@ -55,7 +61,10 @@
   <section class="section" style="margin-top: 24px">
     <div class="section-head" style="margin-bottom:12px">
       <h2>切换线路 / 选集</h2>
-      <button id="play-ep-sort" type="button" class="ghost-btn sm-btn">倒序选集 ↓</button>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="play-ep-filter" type="search" class="ep-filter-input hidden" placeholder="搜集数，如 12" aria-label="快速筛选剧集" />
+        <button id="play-ep-sort" type="button" class="ghost-btn sm-btn">倒序选集 ↓</button>
+      </div>
     </div>
     <div class="line-tabs">
       {% for line in detail.PlayLines %}
@@ -146,11 +155,81 @@
 
   const episodeId = {{ episode_id }};
   const episodeKey = "openvod_progress_" + episodeId;
+  const RECENT_WATCH_KEY = "openvod_recent_watches";
+  const pagePosterUrl = "{% if detail and detail.Video.PosterURL %}{{ detail.Video.PosterURL|escapejs }}{% endif %}";
   const failoverCandidates = {{ failover_eps_json|default:"[]"|safe }};
   let activeEpisodeId = episodeId;
   let failoverCursor = 0;
   let art = null;
   let nativeHls = null;
+  let stallTimer = null;
+  let currentWatchMeta = null;
+
+  function clearStallTimer() {
+    if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
+  }
+
+  function armStallTimer(failedUrl) {
+    clearStallTimer();
+    stallTimer = setTimeout(() => {
+      stallTimer = null;
+      const vid = document.querySelector('#openvod-player video');
+      if (!vid || vid.readyState < 1) {
+        tryAutoFailover('当前线路 10 秒加载超时', failedUrl);
+      }
+    }, 10000);
+  }
+
+  function saveRecentWatch(meta, progressSec, durationSec) {
+    if (!meta || !meta.video_id || !meta.episode_id) return;
+    try {
+      const raw = JSON.parse(localStorage.getItem(RECENT_WATCH_KEY) || '[]');
+      const list = Array.isArray(raw) ? raw.filter((x) => x && Number(x.video_id) !== Number(meta.video_id)) : [];
+      list.unshift({
+        video_id: Number(meta.video_id),
+        video_slug: String(meta.video_slug || ''),
+        title: String(meta.video_title || ''),
+        poster_url: pagePosterUrl || '/poster-fallback.svg',
+        episode_id: Number(meta.episode_id),
+        episode_title: String(meta.episode_title || ''),
+        source_name: String(meta.source_name || ''),
+        progress_sec: Math.max(0, Math.floor(Number(progressSec) || 0)),
+        duration_sec: Math.max(0, Math.floor(Number(durationSec) || 0)),
+        updated_at: Date.now(),
+      });
+      localStorage.setItem(RECENT_WATCH_KEY, JSON.stringify(list.slice(0, 12)));
+    } catch {}
+  }
+
+  // Cinema Lights-Off Mode ("关灯模式") + Keyboard Shortcuts (L = lights, N = next ep)
+  const lightsBtn = document.getElementById('lights-toggle-btn');
+  const cinemaBackdrop = document.getElementById('cinema-backdrop');
+  function setLightsOff(off) {
+    document.body.classList.toggle('lights-off', off);
+    if (cinemaBackdrop) cinemaBackdrop.classList.toggle('hidden', !off);
+    if (lightsBtn) {
+      const sp = lightsBtn.querySelector('span');
+      if (sp) sp.textContent = off ? '开灯' : '关灯';
+    }
+  }
+  if (lightsBtn) {
+    lightsBtn.addEventListener('click', () => setLightsOff(!document.body.classList.contains('lights-off')));
+  }
+  if (cinemaBackdrop) {
+    cinemaBackdrop.addEventListener('click', () => setLightsOff(false));
+  }
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Escape' && document.body.classList.contains('lights-off')) {
+      setLightsOff(false);
+    } else if (e.key === 'l' || e.key === 'L') {
+      setLightsOff(!document.body.classList.contains('lights-off'));
+    } else if (e.key === 'n' || e.key === 'N') {
+      const nextLink = document.getElementById('next-ep-link');
+      if (nextLink && nextLink.href) window.location.href = nextLink.href;
+    }
+  });
 
   function showPlayerNotice(msg, fallbackUrl) {
     const tipBanner = document.getElementById('play-tip-banner');
@@ -172,6 +251,7 @@
   }
 
   function mountIframePlayer(parsers) {
+    clearStallTimer();
     if (art) { try { art.destroy(); } catch {} art = null; }
     if (nativeHls) { try { nativeHls.destroy(); } catch {} nativeHls = null; }
     const box = document.getElementById('openvod-player');
@@ -247,6 +327,9 @@
     gate.classList.add('hidden');
     const manifest = json.data;
     const pb = manifest.playback;
+    currentWatchMeta = manifest;
+    const savedInitSec = parseFloat(localStorage.getItem(episodeKey) || '0');
+    saveRecentWatch(manifest, savedInitSec, 0);
     const tipBanner = document.getElementById('play-tip-banner');
     if (tipBanner) {
       if (pb.play_tip) {
@@ -271,6 +354,7 @@
     }
 
     await ensurePlayerLibs();
+    clearStallTimer();
     if (art) { try { art.destroy(); } catch {} art = null; }
     if (nativeHls) { try { nativeHls.destroy(); } catch {} nativeHls = null; }
 
@@ -278,17 +362,31 @@
       const box = document.getElementById('openvod-player');
       box.innerHTML = '<video id="ov-native-video" controls playsinline style="width:100%;height:100%;background:#000"></video>';
       const vid = document.getElementById('ov-native-video');
+      vid.addEventListener('loadedmetadata', clearStallTimer);
+      vid.addEventListener('canplay', clearStallTimer);
+      let lastLocalSave = 0;
+      vid.addEventListener('timeupdate', () => {
+        const cur = Math.floor(vid.currentTime || 0);
+        if (cur > 3 && Date.now() - lastLocalSave > 8000) {
+          lastLocalSave = Date.now();
+          localStorage.setItem(episodeKey, String(cur));
+          saveRecentWatch(manifest, cur, Math.floor(vid.duration || 0));
+        }
+      });
+      armStallTimer(pb.url);
       if (pb.mode === 'mp4' || vid.canPlayType('application/vnd.apple.mpegurl')) {
         vid.src = pb.url;
-        vid.onerror = () => tryAutoFailover('当前播放源不可用', pb.url);
+        vid.onerror = () => { clearStallTimer(); tryAutoFailover('当前播放源不可用', pb.url); };
       } else if (window.Hls && Hls.isSupported()) {
         nativeHls = new Hls();
         nativeHls.loadSource(pb.url);
         nativeHls.attachMedia(vid);
+        nativeHls.on(Hls.Events.MANIFEST_PARSED, clearStallTimer);
         nativeHls.on(Hls.Events.ERROR, (_ev, data) => {
-          if (data && data.fatal) tryAutoFailover('当前线路流媒体加载异常', pb.url);
+          if (data && data.fatal) { clearStallTimer(); tryAutoFailover('当前线路流媒体加载异常', pb.url); }
         });
       } else {
+        clearStallTimer();
         showPlayerNotice('当前浏览器暂不支持直连 HLS，可尝试切换网页内嵌播放', pb.url);
       }
     }
@@ -327,6 +425,7 @@
             hls.loadSource(url);
             hls.attachMedia(video);
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              clearStallTimer();
               if (hls.levels && hls.levels.length > 1) {
                 instance.setting.add({
                   html: '清晰度',
@@ -341,15 +440,17 @@
             });
             hls.on(Hls.Events.ERROR, (_ev, data) => {
               if (data && data.fatal) {
+                clearStallTimer();
                 tryAutoFailover('当前线路流媒体加载异常', url);
               }
             });
             instance.hls = hls;
-            instance.on('destroy', () => hls.destroy());
+            instance.on('destroy', () => { clearStallTimer(); hls.destroy(); });
           } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
             video.src = url;
-            video.onerror = () => tryAutoFailover('当前播放源不可用', url);
+            video.onerror = () => { clearStallTimer(); tryAutoFailover('当前播放源不可用', url); };
           } else {
+            clearStallTimer();
             showPlayerNotice('HLS 播放器脚本加载失败，可尝试改用网页内嵌播放', url);
           }
         }
@@ -359,8 +460,10 @@
       artOpts.subtitle = { url: firstSub.url, type: 'vtt', style: { color: '#fff', fontSize: '20px' } };
     }
     try {
+      armStallTimer(pb.url);
       art = new Artplayer(artOpts);
     } catch (e) {
+      clearStallTimer();
       console.error('Artplayer init error, falling back to native video:', e);
       mountNativeVideo();
       return;
@@ -372,7 +475,11 @@
     }
 
     let lastSync = 0;
+    let lastRecentSave = 0;
+    art.on('video:loadedmetadata', clearStallTimer);
+    art.on('video:canplay', clearStallTimer);
     art.on('ready', () => {
+      clearStallTimer();
       const saved = parseFloat(localStorage.getItem(episodeKey) || '0');
       if (saved > 5 && (!pb.preview_only || saved < pb.preview_sec) && saved < art.duration - 10) {
         art.currentTime = saved;
@@ -393,6 +500,10 @@
       }
       if (cur > 3) {
         localStorage.setItem(episodeKey, String(cur));
+        if (Date.now() - lastRecentSave > 8000) {
+          lastRecentSave = Date.now();
+          saveRecentWatch(manifest, cur, Math.floor(art.duration || 0));
+        }
         const tokenNow = window.OpenVODAuth.getToken();
         if (tokenNow && Date.now() - lastSync > 15000) {
           lastSync = Date.now();
@@ -486,13 +597,50 @@
     });
   }
 
+  window.addEventListener('pagehide', () => {
+    if (currentWatchMeta && art && art.currentTime > 3) {
+      saveRecentWatch(currentWatchMeta, Math.floor(art.currentTime), Math.floor(art.duration || 0));
+    }
+  });
+
+  function updatePlayEpFilterVisibility() {
+    const inp = document.getElementById('play-ep-filter');
+    if (!inp) return;
+    const activePane = document.querySelector('.line-pane:not(.hidden)');
+    const count = activePane ? activePane.querySelectorAll('.ep-btn').length : 0;
+    inp.classList.toggle('hidden', count <= 24);
+    inp.value = '';
+    document.querySelectorAll('.line-pane .ep-btn').forEach((b) => b.classList.remove('hidden'));
+  }
+
   document.querySelectorAll('.line-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       const idx = tab.dataset.lineIdx;
       document.querySelectorAll('.line-tab').forEach((t) => t.classList.toggle('active', t === tab));
       document.querySelectorAll('.line-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.linePane !== idx));
+      updatePlayEpFilterVisibility();
     });
   });
+
+  const playFilterInput = document.getElementById('play-ep-filter');
+  if (playFilterInput) {
+    playFilterInput.addEventListener('input', () => {
+      const kw = playFilterInput.value.trim().toLowerCase();
+      const activePane = document.querySelector('.line-pane:not(.hidden)');
+      if (!activePane) return;
+      activePane.querySelectorAll('.ep-btn').forEach((btn) => {
+        const match = !kw || btn.textContent.toLowerCase().includes(kw);
+        btn.classList.toggle('hidden', !match);
+      });
+    });
+    updatePlayEpFilterVisibility();
+  }
+
+  const activeEpBtn = document.querySelector('.line-pane:not(.hidden) .ep-btn.active');
+  if (activeEpBtn && typeof activeEpBtn.scrollIntoView === 'function') {
+    activeEpBtn.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+
   const pSort = document.getElementById('play-ep-sort');
   if (pSort) {
     let desc = false;

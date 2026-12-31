@@ -394,3 +394,119 @@ button, a { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* V2.1 Modern Cinema UX: Lights-Off Mode, Continue Watching Strip & Quick Episode Filter */
+.cinema-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(2, 3, 8, 0.92);
+  backdrop-filter: blur(4px);
+}
+body.lights-off .player-stage,
+body.lights-off .player-header {
+  position: relative;
+  z-index: 95;
+}
+body.lights-off .player-stage {
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.85);
+}
+.ep-filter-input {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-size: 12.5px;
+  width: 148px;
+  outline: none;
+  transition: border-color 0.16s ease;
+}
+.ep-filter-input:focus {
+  border-color: var(--brand, #E11D48);
+}
+.ep-btn.last-watched {
+  border-color: var(--brand, #E11D48) !important;
+  box-shadow: 0 0 0 1px var(--brand, #E11D48);
+  position: relative;
+}
+.cw-section { margin-bottom: 24px; }
+.cw-clear-btn {
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  color: #94a3b8;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  transition: all 0.16s ease;
+}
+.cw-clear-btn:hover {
+  border-color: var(--brand, #E11D48);
+  color: #f8fafc;
+}
+.cw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 14px;
+}
+.cw-card {
+  position: relative;
+}
+.cw-link {
+  display: block;
+}
+.cw-link h3 {
+  margin: 8px 0 3px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cw-link .meta {
+  margin: 0;
+  font-size: 12px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cw-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(15, 23, 42, 0.78);
+}
+.cw-progress-fill {
+  height: 100%;
+  background: var(--brand, #E11D48);
+  transition: width 0.25s ease;
+}
+.cw-remove-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(2, 6, 23, 0.78);
+  color: #e2e8f0;
+  font-size: 15px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity 0.16s ease, background 0.16s ease;
+}
+.cw-card:hover .cw-remove-btn,
+.cw-remove-btn:focus-visible {
+  opacity: 1;
+}
+.cw-remove-btn:hover {
+  background: var(--brand, #E11D48);
+  color: #ffffff;
+}

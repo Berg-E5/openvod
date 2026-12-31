@@ -83,6 +83,15 @@
     </a>
   </section>
 
+  <!-- Continue Watching Strip (Guest & Member Local History) -->
+  <section id="continue-watching-section" class="section cw-section hidden" aria-label="继续观看">
+    <div class="section-head">
+      <h2><span class="sk-dot"></span>继续观看</h2>
+      <button id="cw-clear-btn" type="button" class="cw-clear-btn">清空记录</button>
+    </div>
+    <div id="cw-grid" class="cw-grid"></div>
+  </section>
+
   <!-- Latest Releases Grid -->
   <section class="section">
     <div class="section-head">
@@ -129,4 +138,80 @@
   </section>
   {% endif %}
   {% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const KEY = 'openvod_recent_watches';
+    const sec = document.getElementById('continue-watching-section');
+    const grid = document.getElementById('cw-grid');
+    const clearBtn = document.getElementById('cw-clear-btn');
+    if (!sec || !grid) return;
+    function fmtTime(s) {
+      const n = Math.max(0, Math.floor(Number(s) || 0));
+      return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+    }
+    function render() {
+      let list = [];
+      try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch {}
+      if (!Array.isArray(list) || !list.length) { sec.classList.add('hidden'); return; }
+      grid.innerHTML = '';
+      list.slice(0, 6).forEach((item) => {
+        if (!item || !item.episode_id) return;
+        const wrap = document.createElement('div');
+        wrap.className = 'cw-card';
+        const link = document.createElement('a');
+        link.className = 'cw-link';
+        link.href = '/play/' + encodeURIComponent(item.episode_id);
+        const pWrap = document.createElement('div');
+        pWrap.className = 'poster-wrap';
+        const img = document.createElement('img');
+        img.src = item.poster_url || '/poster-fallback.svg';
+        img.alt = item.title || '';
+        img.loading = 'lazy';
+        pWrap.appendChild(img);
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = item.episode_title || '继续播放';
+        pWrap.appendChild(tag);
+        if (item.progress_sec > 0 && item.duration_sec > 0) {
+          const pct = Math.min(100, Math.max(4, Math.round((item.progress_sec / item.duration_sec) * 100)));
+          const bar = document.createElement('div');
+          bar.className = 'cw-progress-track';
+          const fill = document.createElement('div');
+          fill.className = 'cw-progress-fill';
+          fill.style.width = pct + '%';
+          bar.appendChild(fill);
+          pWrap.appendChild(bar);
+        }
+        const h3 = document.createElement('h3');
+        h3.textContent = item.title || '未命名影片';
+        const meta = document.createElement('p');
+        meta.className = 'meta';
+        meta.textContent = (item.progress_sec >= 10 ? '已看至 ' + fmtTime(item.progress_sec) : '上次看到 ' + (item.episode_title || '')) + (item.source_name ? ' · ' + item.source_name : '');
+        link.appendChild(pWrap);
+        link.appendChild(h3);
+        link.appendChild(meta);
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'cw-remove-btn';
+        rm.setAttribute('aria-label', '移除此观看记录');
+        rm.textContent = '×';
+        rm.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          localStorage.setItem(KEY, JSON.stringify(list.filter((x) => Number(x.video_id) !== Number(item.video_id))));
+          render();
+        });
+        wrap.appendChild(link);
+        wrap.appendChild(rm);
+        grid.appendChild(wrap);
+      });
+      sec.classList.remove('hidden');
+    }
+    if (clearBtn) clearBtn.addEventListener('click', () => { localStorage.removeItem(KEY); render(); });
+    render();
+  })();
+</script>
 {% endblock %}

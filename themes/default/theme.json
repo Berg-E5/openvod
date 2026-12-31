@@ -1,7 +1,7 @@
 {
   "id": "default",
   "name": "Cinema Dark 默认暗夜主题",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "engine": "pongo2",
   "author": "OpenVOD Team",
   "settings_schema": [

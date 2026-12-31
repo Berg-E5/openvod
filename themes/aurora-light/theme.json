@@ -1,7 +1,7 @@
 {
   "id": "aurora-light",
   "name": "Aurora Light 清爽浅色影院",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "engine": "pongo2",
   "author": "OpenVOD Team",
   "settings_schema": [
