@@ -132,6 +132,33 @@ def generate_launcher_icons() -> None:
     print("Generated OpenVOD crimson launcher icons for all Android densities.")
 
 
+def patch_gradle_kotlin() -> None:
+    """Bump org.jetbrains.kotlin.android in settings.gradle(.kts) to 2.2.0
+    so modern AndroidX/Flutter Plus plugins compiled with Kotlin 2.2 build cleanly.
+    """
+    for fname in ("settings.gradle.kts", "settings.gradle"):
+        path = os.path.join(APP_DIR, "android", fname)
+        if not os.path.exists(path):
+            continue
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        updated = re.sub(
+            r'(id\(["\']org\.jetbrains\.kotlin\.android["\']\)\s+version\s+["\'])[^"\']+(["\'])',
+            r"\g<1>2.2.0\g<2>",
+            text,
+        )
+        updated = re.sub(
+            r'(id\s+["\']org\.jetbrains\.kotlin\.android["\']\s+version\s+["\'])[^"\']+(["\'])',
+            r"\g<1>2.2.0\g<2>",
+            updated,
+        )
+        if updated != text:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(updated)
+            print(f"Upgraded org.jetbrains.kotlin.android to 2.2.0 in {fname}")
+
+
 if __name__ == "__main__":
     patch_manifest()
+    patch_gradle_kotlin()
     generate_launcher_icons()
