@@ -119,7 +119,16 @@ async function togglePlugin(p: PluginState, val: boolean) {
 
 function openPluginConfig(p: PluginState) {
   configPlugin.value = p;
-  pluginConfigText.value = JSON.stringify(p.config_values ?? {}, null, 2);
+  const cur = p.config_values && Object.keys(p.config_values).length ? p.config_values : null;
+  if (!cur && p.manifest.id === 'tvbox-source') {
+    pluginConfigText.value = JSON.stringify(
+      { access_token: '', site_name: '', page_size: 20 },
+      null,
+      2,
+    );
+  } else {
+    pluginConfigText.value = JSON.stringify(cur ?? {}, null, 2);
+  }
 }
 
 async function savePluginConfig() {
@@ -312,9 +321,19 @@ async function disable2FA() {
             <div class="ops">
               <code v-for="tag in app.tags" :key="tag">{{ tag }}</code>
             </div>
-            <div v-if="app.installed && app.id === 'tvbox-source'" class="batch-bar" style="margin-top:12px;margin-bottom:0;font-size:12px">
-              <span style="flex:1;overflow:hidden;text-overflow:ellipsis">TVBox 接口：<code>{{ originURL }}/ext/tvbox-source/vod</code></span>
-              <button type="button" class="btn secondary xs" @click="copyText(originURL + '/ext/tvbox-source/vod')"><Copy :size="11" /> 复制</button>
+            <div v-if="app.installed && app.id === 'tvbox-source'" style="margin-top:12px;display:flex;flex-direction:column;gap:6px">
+              <div class="batch-bar" style="margin:0;font-size:12px">
+                <span style="flex:1;overflow:hidden;text-overflow:ellipsis">TVBox / 单线路配置：<code>{{ originURL }}/ext/tvbox-source/config.json</code></span>
+                <button type="button" class="btn primary xs" @click="copyText(originURL + '/ext/tvbox-source/config.json')"><Copy :size="11" /> 复制</button>
+              </div>
+              <div class="batch-bar" style="margin:0;font-size:12px">
+                <span style="flex:1;overflow:hidden;text-overflow:ellipsis">影视仓多仓地址：<code>{{ originURL }}/ext/tvbox-source/depot.json</code></span>
+                <button type="button" class="btn secondary xs" @click="copyText(originURL + '/ext/tvbox-source/depot.json')"><Copy :size="11" /> 复制</button>
+              </div>
+              <div class="batch-bar" style="margin:0;font-size:12px">
+                <span style="flex:1;overflow:hidden;text-overflow:ellipsis">MacCMS 采集源：<code>{{ originURL }}/ext/tvbox-source/vod</code></span>
+                <button type="button" class="btn secondary xs" @click="copyText(originURL + '/ext/tvbox-source/vod')"><Copy :size="11" /> 复制</button>
+              </div>
             </div>
           </div>
           <div class="ops">

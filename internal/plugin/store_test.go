@@ -102,6 +102,22 @@ func TestStoreInstallTVBoxAndUninstall(t *testing.T) {
 		t.Fatalf("unexpected tvbox config site: %+v", site0)
 	}
 
+	depotResp, err := mgr.InvokeRoute(context.Background(), "tvbox-source", true, RouteRequest{
+		Method:   http.MethodGet,
+		Path:     "/depot.json",
+		BaseURL:  "https://lumavod.com",
+		SiteName: "光影点播",
+		Query:    map[string]string{},
+	})
+	if err != nil {
+		t.Fatalf("InvokeRoute tvbox depot.json failed: %v", err)
+	}
+	depotMap := depotResp.Body.(map[string]any)
+	urls, _ := depotMap["urls"].([]any)
+	if len(urls) != 1 || urls[0].(map[string]any)["url"] != "https://lumavod.com/ext/tvbox-source/config.json" {
+		t.Fatalf("unexpected depot.json output: %+v", depotMap)
+	}
+
 	if err := mgr.UninstallPlugin(context.Background(), "tvbox-source"); err != nil {
 		t.Fatalf("UninstallPlugin failed: %v", err)
 	}

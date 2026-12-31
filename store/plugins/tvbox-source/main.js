@@ -51,7 +51,7 @@ function renderTVBoxConfig(req) {
 
   return {
     spider: "",
-    wallpaper: baseUrl ? (baseUrl + "/poster-fallback.svg") : "",
+    wallpaper: "",
     sites: [siteEntry],
     lives: [],
     parses: [],
@@ -103,8 +103,35 @@ function renderTVBoxConfig(req) {
   };
 }
 
+function renderTVBoxDepot(req) {
+  var cfg = openvod.config() || {};
+  var q = req.query || {};
+  if (!checkToken(cfg, q)) {
+    return {
+      _status: 401,
+      _body: { code: 401, msg: "invalid access token" }
+    };
+  }
+  var baseUrl = String(cfg.base_url || req.base_url || "").replace(/\/+$/, "");
+  var siteName = String(cfg.site_name || req.site_name || "OpenVOD 影院");
+  var cfgUrl = baseUrl + "/ext/tvbox-source/config.json";
+  if (cfg.access_token && String(cfg.access_token).length > 0) {
+    cfgUrl += "?token=" + encodeURIComponent(String(cfg.access_token));
+  }
+  return {
+    urls: [
+      {
+        url: cfgUrl,
+        name: siteName
+      }
+    ]
+  };
+}
+
 openvod.route("GET", "/config.json", renderTVBoxConfig);
 openvod.route("GET", "/config", renderTVBoxConfig);
+openvod.route("GET", "/depot.json", renderTVBoxDepot);
+openvod.route("GET", "/depot", renderTVBoxDepot);
 
 function buildPlayStrings(detail) {
   var lines = detail.play_lines || [];
