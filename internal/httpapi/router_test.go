@@ -118,8 +118,8 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	}
 	body, _ := io.ReadAll(gz)
 	_ = gz.Close()
-	if !bytes.Contains(body, []byte(`"2.0.2"`)) {
-		t.Fatalf("expected version 2.0.2 in health body: %s", string(body))
+	if !bytes.Contains(body, []byte(`"2.1.0"`)) {
+		t.Fatalf("expected version 2.1.0 in health body: %s", string(body))
 	}
 
 	// 2. Hot public cache MISS -> HIT -> admin write auto-invalidation -> MISS
@@ -188,7 +188,7 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 		t.Fatalf("super_admin json backup failed %d: %s", rrBak.Code, rrBak.Body.String())
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "2.0.2" {
+	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "2.1.0" {
 		t.Fatalf("invalid backup json: err=%v version=%v", err, parsed["version"])
 	}
 
@@ -369,5 +369,23 @@ func TestV2AdminFeaturesAndAuthFlow(t *testing.T) {
 	h.ServeHTTP(rrSaveTpl, reqSaveTpl)
 	if rrSaveTpl.Code != http.StatusOK {
 		t.Fatalf("theme save failed %d: %s", rrSaveTpl.Code, rrSaveTpl.Body.String())
+	}
+
+	// 7. V2.1 Dashboard Diagnostics & Smart Play-Source Optimizer HTTP routes
+	reqDiag := httptest.NewRequest(http.MethodGet, "/api/v1/admin/dashboard/diagnostics", nil)
+	reqDiag.Header.Set("Authorization", authHdr)
+	rrDiag := httptest.NewRecorder()
+	h.ServeHTTP(rrDiag, reqDiag)
+	if rrDiag.Code != http.StatusOK || !bytes.Contains(rrDiag.Body.Bytes(), []byte(`"onboarding"`)) {
+		t.Fatalf("dashboard diagnostics failed %d: %s", rrDiag.Code, rrDiag.Body.String())
+	}
+
+	reqOpt := httptest.NewRequest(http.MethodPost, "/api/v1/admin/play-sources/smart-optimize", bytes.NewBufferString(`{"auto_probe":false}`))
+	reqOpt.Header.Set("Authorization", authHdr)
+	reqOpt.Header.Set("Content-Type", "application/json")
+	rrOpt := httptest.NewRecorder()
+	h.ServeHTTP(rrOpt, reqOpt)
+	if rrOpt.Code != http.StatusOK || !bytes.Contains(rrOpt.Body.Bytes(), []byte(`"items"`)) {
+		t.Fatalf("smart optimize failed %d: %s", rrOpt.Code, rrOpt.Body.String())
 	}
 }

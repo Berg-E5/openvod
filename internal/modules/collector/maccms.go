@@ -388,14 +388,17 @@ func (s *Service) UpsertItemWithRules(ctx context.Context, localCategoryID int64
 			if err := s.db.WithContext(ctx).Where("code = ?", line.SourceCode).First(&src).Error; err == gorm.ErrRecordNotFound {
 				inferredType := inferSourceType(line.SourceCode, sampleURL)
 				parserMode := "direct_hls"
+				sortOrder := 10
 				if inferredType == domain.SourceTypeParserIframe {
 					parserMode = "iframe"
+					sortOrder = 50
 				}
 				src = domain.PlaySource{
 					Code:         line.SourceCode,
-					Name:         line.SourceCode,
+					Name:         domain.FriendlyPlaySourceName(line.SourceCode, inferredType),
 					SourceType:   inferredType,
 					ParserConfig: domain.JSONMap{"mode": parserMode},
+					SortOrder:    sortOrder,
 					IsEnabled:    true,
 				}
 				if err := s.db.WithContext(ctx).Create(&src).Error; err != nil {

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -11,8 +12,9 @@ import (
 )
 
 type Service struct {
-	db     *gorm.DB
-	search search.Engine
+	db          *gorm.DB
+	search      search.Engine
+	probeClient *http.Client
 }
 
 func NewService(db *gorm.DB) *Service {

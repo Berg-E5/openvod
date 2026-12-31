@@ -52,6 +52,24 @@ func mountAdminCatalogRoutes(adm chi.Router, deps Dependencies, audit auditFunc)
 		})
 	})
 
+	adm.Get("/dashboard/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		siteName := deps.Config.App.Name
+		if deps.Community != nil {
+			sc := deps.Community.GetSiteConfig(r.Context(), siteName)
+			if sc.SiteName != "" {
+				siteName = sc.SiteName
+			}
+		}
+		activeThemeID := deps.Config.App.ActiveTheme
+		if deps.Theme != nil {
+			if m := deps.Theme.ActiveManifest(); m.ID != "" {
+				activeThemeID = m.ID
+			}
+		}
+		diag := deps.Catalog.BuildDashboardDiagnostics(r.Context(), siteName, activeThemeID)
+		writeJSON(w, http.StatusOK, diag)
+	})
+
 	// Categories CRUD + V1.4 MacCMS-Grade Tree, Batch Inline Save, Transfer Data & Status Toggle
 	adm.Get("/categories", func(w http.ResponseWriter, r *http.Request) {
 		cats, err := deps.Catalog.ListAllCategories(r.Context())
@@ -556,5 +574,16 @@ func mountAdminCatalogRoutes(adm chi.Router, deps Dependencies, audit auditFunc)
 		}
 		audit(r, "play_source.sort", fmt.Sprintf("updated=%d", updated), "")
 		writeJSON(w, http.StatusOK, map[string]any{"updated": updated})
+	})
+	adm.Post("/play-sources/smart-optimize", func(w http.ResponseWriter, r *http.Request) {
+		var req catalog.SmartOptimizePlaySourcesRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		rep, err := deps.Catalog.SmartOptimizePlaySources(r.Context(), req)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, 50001, err.Error())
+			return
+		}
+		audit(r, "play_source.smart_optimize", fmt.Sprintf("total=%d", rep.Total), fmt.Sprintf("renamed=%d healthy=%d dead=%d", rep.Renamed, rep.Healthy, rep.Dead))
+		writeJSON(w, http.StatusOK, rep)
 	})
 }
