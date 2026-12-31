@@ -70,10 +70,11 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, remoteIP string) 
 	if ident == "" || req.Password == "" {
 		return nil, ErrInvalidCredentials
 	}
+	lowIdent := strings.ToLower(ident)
 
 	var user domain.User
 	if err := s.db.WithContext(ctx).
-		Where("username = ? OR email = ?", ident, ident).
+		Where("LOWER(username) = ? OR LOWER(email) = ?", lowIdent, lowIdent).
 		First(&user).Error; err != nil {
 		return nil, ErrInvalidCredentials
 	}
@@ -247,13 +248,28 @@ type RegisterRequest struct {
 
 func (s *Service) Register(ctx context.Context, req RegisterRequest, remoteIP string) (*LoginResponse, error) {
 	username := strings.TrimSpace(req.Username)
-	email := strings.TrimSpace(req.Email)
-	if len(username) < 3 || len(req.Password) < 6 {
-		return nil, errors.New("用户名至少 3 位且密码至少 6 位")
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	uLen := len([]rune(username))
+	if uLen < 2 || uLen > 32 {
+		return nil, errors.New("用户名长度需在 2~32 个字符之间")
+	}
+	if len(req.Password) < 6 {
+		return nil, errors.New("登录密码长度至少需要 6 位")
 	}
 	if email == "" {
-		email = username + "@member.openvod.local"
+		email = strings.ToLower(username) + "@member.openvod.local"
+	} else if !strings.Contains(email, "@") {
+		return nil, errors.New("请输入有效的邮箱地址，或留空由系统自动生成")
 	}
+
+	var existing domain.User
+	if err := s.db.WithContext(ctx).Where("LOWER(username) = ?", strings.ToLower(username)).First(&existing).Error; err == nil {
+		return nil, errors.New("该用户名已被占用，请更换一个用户名")
+	}
+	if err := s.db.WithContext(ctx).Where("LOWER(email) = ?", email).First(&existing).Error; err == nil {
+		return nil, errors.New("该邮箱已被注册，请直接登录或使用找回密码")
+	}
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
@@ -269,13 +285,14 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest, remoteIP st
 		Nickname:     nick,
 		PasswordHash: string(hash),
 		Role:         "member",
+		GroupID:      2,
 		InviteCode:   "OV" + strings.ToUpper(randomHex(3)),
 		Status:       1,
 		LastLoginAt:  &now,
 		LastLoginIP:  remoteIP,
 	}
 	if err := s.db.WithContext(ctx).Create(&user).Error; err != nil {
-		return nil, fmt.Errorf("注册失败（用户名或邮箱已存在）: %w", err)
+		return nil, fmt.Errorf("注册失败，请稍后重试: %w", err)
 	}
 	if s.onRegister != nil && strings.TrimSpace(req.InviteCode) != "" {
 		s.onRegister(ctx, req.InviteCode, user.ID)
@@ -439,13 +456,19 @@ func (s *Service) Install(ctx context.Context, req InstallRequest) (*InstallResp
 		return nil, errors.New("管理员用户名不能为空且密码至少 6 位")
 	}
 	if strings.TrimSpace(req.AdminEmail) == "" {
-		req.AdminEmail = req.AdminUsername + "@openvod.local"
+		req.AdminEmail = strings.ToLower(strings.TrimSpace(req.AdminUsername)) + "@openvod.local"
+	} else {
+		req.AdminEmail = strings.ToLower(strings.TrimSpace(req.AdminEmail))
 	}
 	if strings.TrimSpace(req.SiteName) == "" {
 		req.SiteName = "OpenVOD"
 	}
 	if strings.TrimSpace(req.AdminPath) == "" {
-		req.AdminPath = "/panel-" + randomHex(4)
+		if strings.TrimSpace(s.cfg.App.AdminPath) != "" {
+			req.AdminPath = s.cfg.App.AdminPath
+		} else {
+			req.AdminPath = "/panel-" + randomHex(4)
+		}
 	}
 	if !strings.HasPrefix(req.AdminPath, "/") {
 		req.AdminPath = "/" + req.AdminPath
@@ -458,10 +481,12 @@ func (s *Service) Install(ctx context.Context, req InstallRequest) (*InstallResp
 
 	admin := domain.User{
 		Username:     strings.TrimSpace(req.AdminUsername),
-		Email:        strings.TrimSpace(req.AdminEmail),
+		Email:        req.AdminEmail,
 		Nickname:     "超级管理员",
 		PasswordHash: string(hash),
 		Role:         "super_admin",
+		GroupID:      2,
+		InviteCode:   "OV" + strings.ToUpper(randomHex(3)),
 		Status:       1,
 	}
 	if err := s.db.WithContext(ctx).Create(&admin).Error; err != nil {

@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,8 +18,28 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+func isSQLiteMemory(dsn string) bool {
+	low := strings.ToLower(strings.TrimSpace(dsn))
+	return low == ":memory:" || strings.Contains(low, "mode=memory") || strings.HasPrefix(low, "file::memory:")
+}
+
+func decorateSQLiteDSN(dsn string) string {
+	if isSQLiteMemory(dsn) {
+		return dsn
+	}
+	if strings.Contains(strings.ToLower(dsn), "_pragma=") {
+		return dsn
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	return dsn + sep + "_pragma=journal_mode(WAL)&_pragma=busy_timeout(15000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=cache_size(-32000)"
+}
+
 func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	var dialector gorm.Dialector
+	isSQLite := false
 
 	switch strings.ToLower(cfg.Driver) {
 	case "postgres", "postgresql":
@@ -26,18 +47,31 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	case "mysql":
 		dialector = mysql.Open(cfg.DSN)
 	case "sqlite", "sqlite3":
-		if dir := filepath.Dir(cfg.DSN); dir != "" && dir != "." {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return nil, fmt.Errorf("create sqlite data dir: %w", err)
+		isSQLite = true
+		if !isSQLiteMemory(cfg.DSN) {
+			if dir := filepath.Dir(strings.Split(cfg.DSN, "?")[0]); dir != "" && dir != "." {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					return nil, fmt.Errorf("create sqlite data dir: %w", err)
+				}
 			}
 		}
-		dialector = sqlite.Open(cfg.DSN)
+		dialector = sqlite.Open(decorateSQLiteDSN(cfg.DSN))
 	default:
 		return nil, fmt.Errorf("unsupported database driver: %s (expected postgres|mysql|sqlite)", cfg.Driver)
 	}
 
+	gormLogger := logger.New(
+		log.New(os.Stdout, "\r\n", log.LstdFlags),
+		logger.Config{
+			SlowThreshold:             500 * time.Millisecond,
+			LogLevel:                  logger.Warn,
+			IgnoreRecordNotFoundError: true,
+			Colorful:                  false,
+		},
+	)
+
 	db, err := gorm.Open(dialector, &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Warn),
+		Logger: gormLogger,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open %s database: %w", cfg.Driver, err)
@@ -47,13 +81,27 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.MaxOpenConns > 0 {
-		sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+	if isSQLite {
+		// Serialize SQLite writes through a single pooled connection + WAL + 15s busy_timeout
+		// so heavy background collection never causes SQLITE_BUSY on auth/member/admin requests.
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetMaxIdleConns(1)
+		sqlDB.SetConnMaxLifetime(0)
+		_ = db.Exec("PRAGMA busy_timeout = 15000;").Error
+		_ = db.Exec("PRAGMA foreign_keys = ON;").Error
+		if !isSQLiteMemory(cfg.DSN) {
+			_ = db.Exec("PRAGMA journal_mode = WAL;").Error
+			_ = db.Exec("PRAGMA synchronous = NORMAL;").Error
+		}
+	} else {
+		if cfg.MaxOpenConns > 0 {
+			sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
+		}
+		if cfg.MaxIdleConns > 0 {
+			sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
+		}
+		sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	}
-	if cfg.MaxIdleConns > 0 {
-		sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
-	}
-	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 
 	return db, nil
 }

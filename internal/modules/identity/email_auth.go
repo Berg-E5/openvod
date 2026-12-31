@@ -33,7 +33,7 @@ func (s *Service) SendEmailCode(ctx context.Context, store cache.Store, mailSvc 
 	}
 	if purpose == "reset_password" {
 		var u domain.User
-		if err := s.db.WithContext(ctx).Where("email = ?", email).First(&u).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("LOWER(email) = ?", email).First(&u).Error; err != nil {
 			return errors.New("该邮箱尚未注册账号")
 		}
 	}
@@ -72,7 +72,7 @@ func (s *Service) ResetPasswordWithEmailCode(ctx context.Context, store cache.St
 		return err
 	}
 	var u domain.User
-	if err := s.db.WithContext(ctx).Where("email = ?", email).First(&u).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("LOWER(email) = ?", email).First(&u).Error; err != nil {
 		return errors.New("该邮箱对应的账号不存在")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)

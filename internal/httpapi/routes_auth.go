@@ -46,6 +46,22 @@ func mountAuthAndMemberRoutes(api chi.Router, deps Dependencies, authRateLimit f
 
 	// --- Auth API (Protected by strict brute-force rate limit) ---
 	api.Route("/auth", func(auth chi.Router) {
+		auth.Get("/config", func(w http.ResponseWriter, r *http.Request) {
+			gov := deps.Community.GetGovernance(r.Context())
+			smtpEnabled := false
+			verifyRequired := false
+			if deps.Mailer != nil {
+				sc := deps.Mailer.GetConfig(r.Context())
+				smtpEnabled = sc.Enabled
+				verifyRequired = sc.Enabled && sc.RequireVerifyOnRegister
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"allow_register":        gov.AllowRegister,
+				"smtp_enabled":          smtpEnabled,
+				"email_verify_required": verifyRequired,
+			})
+		})
+
 		auth.With(authRateLimit).Post("/send-code", func(w http.ResponseWriter, r *http.Request) {
 			var req struct {
 				Email   string `json:"email"`

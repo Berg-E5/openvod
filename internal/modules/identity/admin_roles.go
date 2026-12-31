@@ -50,9 +50,9 @@ func (s *Service) CreateAdminAccount(ctx context.Context, in CreateAdminInput) (
 	if role != "super_admin" && role != "editor" {
 		role = "editor"
 	}
-	email := strings.TrimSpace(in.Email)
+	email := strings.ToLower(strings.TrimSpace(in.Email))
 	if email == "" {
-		email = uname + "@admin.openvod.local"
+		email = strings.ToLower(uname) + "@admin.openvod.local"
 	}
 	nick := strings.TrimSpace(in.Nickname)
 	if nick == "" {
@@ -68,6 +68,8 @@ func (s *Service) CreateAdminAccount(ctx context.Context, in CreateAdminInput) (
 		Nickname:     nick,
 		PasswordHash: string(hash),
 		Role:         role,
+		GroupID:      2,
+		InviteCode:   "OV" + strings.ToUpper(randomHex(3)),
 		Status:       1,
 	}
 	if err := s.db.WithContext(ctx).Create(&u).Error; err != nil {
