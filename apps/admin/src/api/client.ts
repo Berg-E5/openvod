@@ -164,6 +164,8 @@ export interface VideoItem {
   release_year: number;
   region: string;
   language: string;
+  directors?: string[];
+  actors?: string[];
   genres?: string[];
   remarks: string;
   rating: number;
@@ -177,6 +179,32 @@ export interface VideoItem {
   status: number;
   is_featured: boolean;
   locked_fields?: string[];
+}
+
+export interface SiteConfig {
+  site_name: string;
+  site_url: string;
+  logo_url: string;
+  favicon_url: string;
+  icp_no: string;
+  contact_email: string;
+  head_code: string;
+  footer_code: string;
+  footer_copyright: string;
+}
+
+export interface DataReplaceResult {
+  table: string;
+  field: string;
+  matched: number;
+  updated: number;
+  dry_run: boolean;
+}
+
+export interface ThemeFileEntry {
+  path: string;
+  size: number;
+  mod_time: string;
 }
 
 export interface StoreAppItem {
@@ -667,15 +695,36 @@ export const adminApi = {
     apiFetch<{ affected: number }>('/admin/categories/status', { method: 'PUT', body: JSON.stringify({ ids, is_visible }) }),
   deleteCategory: (id: number) => apiFetch<{ deleted: number }>(`/admin/categories/${id}`, { method: 'DELETE' }),
 
-  // Videos & Episodes
-  listVideos: (q = '', page = 1, categoryId = 0, status = '') => {
+  // Videos, Episodes & V2.0 Recycle Bin / Rich Filters
+  listVideos: (
+    q = '',
+    page = 1,
+    categoryId = 0,
+    status = '',
+    opts?: { sourceId?: number; pic?: string; sort?: string; recycle?: boolean },
+  ) => {
     const params = new URLSearchParams({ q, page: String(page), page_size: '20' });
     if (categoryId > 0) params.set('category_id', String(categoryId));
     if (status !== '') params.set('status', status);
-    return apiFetch<{ items: VideoItem[]; pagination: { page: number; total: number; total_pages: number } }>(
-      `/admin/videos?${params.toString()}`,
-    );
+    if (opts?.sourceId) params.set('source_id', String(opts.sourceId));
+    if (opts?.pic) params.set('pic', opts.pic);
+    if (opts?.sort) params.set('sort', opts.sort);
+    if (opts?.recycle) params.set('recycle', '1');
+    return apiFetch<{
+      items: VideoItem[];
+      pagination: { page: number; total: number; total_pages: number };
+      recycle_count?: number;
+    }>(`/admin/videos?${params.toString()}`);
   },
+  restoreVideos: (ids: number[]) =>
+    apiFetch<{ restored: number }>('/admin/videos/restore', { method: 'POST', body: JSON.stringify({ ids }) }),
+  purgeVideos: (ids: number[], all = false) =>
+    apiFetch<{ purged: number }>('/admin/videos/purge', { method: 'POST', body: JSON.stringify({ ids, all }) }),
+  batchVideosByFilter: (payload: Record<string, unknown>) =>
+    apiFetch<{ matched: number; affected: number; dry_run: boolean }>('/admin/videos/batch-by-filter', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createVideo: (payload: Partial<VideoItem>) =>
     apiFetch<VideoItem>('/admin/videos', { method: 'POST', body: JSON.stringify(payload) }),
   updateVideo: (id: number, payload: Record<string, unknown>) =>
@@ -689,13 +738,17 @@ export const adminApi = {
       body: JSON.stringify({ source_id: sourceId, episodes }),
     }),
 
-  // Play Sources
+  // Play Sources + V2.0 Batch Maintenance & Sort
   listPlaySources: () => apiFetch<{ items: PlaySourceItem[] }>('/admin/play-sources'),
   createPlaySource: (payload: Partial<PlaySourceItem>) =>
     apiFetch<PlaySourceItem>('/admin/play-sources', { method: 'POST', body: JSON.stringify(payload) }),
   updatePlaySource: (id: number, payload: Partial<PlaySourceItem>) =>
     apiFetch<PlaySourceItem>(`/admin/play-sources/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deletePlaySource: (id: number) => apiFetch<{ deleted: number }>(`/admin/play-sources/${id}`, { method: 'DELETE' }),
+  batchPlaySources: (payload: { ids: number[]; action: string; primary_parser?: string; backup_parser?: string; source_type?: string }) =>
+    apiFetch<{ affected: number }>('/admin/play-sources/batch', { method: 'POST', body: JSON.stringify(payload) }),
+  savePlaySourcesSort: (items: { id: number; sort_order: number }[]) =>
+    apiFetch<{ updated: number }>('/admin/play-sources/sort', { method: 'PUT', body: JSON.stringify({ items }) }),
 
   // MacCMS Collector
   listCollectSources: () => apiFetch<{ items: CollectSourceItem[] }>('/admin/collect/sources'),
@@ -716,11 +769,21 @@ export const adminApi = {
       method: 'PUT',
       body: JSON.stringify({ mappings }),
     }),
-  runCollect: (id: number, hours: number, startPage = 1) =>
+  runCollect: (id: number, hours: number, startPage = 1, remoteTypeId = '') =>
     apiFetch<CollectLogItem>(`/admin/collect/sources/${id}/run`, {
       method: 'POST',
-      body: JSON.stringify({ hours, start_page: startPage }),
+      body: JSON.stringify({ hours, start_page: startPage, remote_type_id: remoteTypeId }),
     }),
+  runCollectAll: (hours = 24) =>
+    apiFetch<{ started: number; logs: CollectLogItem[] }>('/admin/collect/run-all', {
+      method: 'POST',
+      body: JSON.stringify({ hours }),
+    }),
+  syncCollectCategories: (id: number) =>
+    apiFetch<{ created_categories: number; mapped_count: number; mappings: CollectMappingItem[] }>(
+      `/admin/collect/sources/${id}/sync-categories`,
+      { method: 'POST' },
+    ),
   cancelCollect: (logId: number) =>
     apiFetch<{ cancelled: boolean }>(`/admin/collect/logs/${logId}/cancel`, { method: 'POST' }),
   listCollectLogs: () => apiFetch<{ items: CollectLogItem[] }>('/admin/collect/logs'),
@@ -927,10 +990,13 @@ export const adminApi = {
       body: JSON.stringify({ keep_id, drop_ids }),
     }),
 
-  browseRemoteSource: (sourceId: number, wd = '', pg = 1) =>
-    apiFetch<{ page: number; pagecount: number; total: number; items: RemotePreviewItem[] }>(
-      `/admin/collect/sources/${sourceId}/browse?wd=${encodeURIComponent(wd)}&pg=${pg}`,
-    ),
+  browseRemoteSource: (sourceId: number, wd = '', pg = 1, t = '') => {
+    const params = new URLSearchParams({ wd, pg: String(pg) });
+    if (t) params.set('t', t);
+    return apiFetch<{ page: number; pagecount: number; total: number; items: RemotePreviewItem[] }>(
+      `/admin/collect/sources/${sourceId}/browse?${params.toString()}`,
+    );
+  },
   cherryPickSource: (sourceId: number, ids: number[], local_category_id: number) =>
     apiFetch<{ created: number; updated: number; skipped: number }>(`/admin/collect/sources/${sourceId}/cherry-pick`, {
       method: 'POST',
@@ -1008,4 +1074,27 @@ export const adminApi = {
       body: fd,
     });
   },
+
+  // V2.0: Generic Image Upload, Global Site Settings, Data Replace & Online Theme Template Editor
+  uploadImage: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch<{ url: string; key: string }>('/admin/upload/image', { method: 'POST', body: fd });
+  },
+  getSiteConfig: () => apiFetch<SiteConfig>('/admin/site/config'),
+  saveSiteConfig: (cfg: SiteConfig) =>
+    apiFetch<SiteConfig>('/admin/site/config', { method: 'PUT', body: JSON.stringify(cfg) }),
+  dataReplace: (payload: { table: string; field: string; search: string; replace: string; dry_run: boolean }) =>
+    apiFetch<DataReplaceResult>('/admin/ops/data-replace', { method: 'POST', body: JSON.stringify(payload) }),
+  listThemeFiles: (themeId: string) =>
+    apiFetch<{ items: ThemeFileEntry[] }>(`/admin/themes/${encodeURIComponent(themeId)}/files`),
+  readThemeFile: (themeId: string, path: string) =>
+    apiFetch<{ path: string; content: string }>(
+      `/admin/themes/${encodeURIComponent(themeId)}/file?path=${encodeURIComponent(path)}`,
+    ),
+  writeThemeFile: (themeId: string, path: string, content: string) =>
+    apiFetch<{ saved: boolean; path: string }>(`/admin/themes/${encodeURIComponent(themeId)}/file`, {
+      method: 'PUT',
+      body: JSON.stringify({ path, content }),
+    }),
 };

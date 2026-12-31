@@ -33,6 +33,7 @@ import {
   type SearchKeywordItem,
   type SEOTemplates,
   type SetupStatus,
+  type SiteConfig,
   type SitePopupConfig,
   type SMTPConfig,
   type StoreAppItem,
@@ -203,6 +204,11 @@ export const videoTotal = ref(0);
 export const videoTotalPages = ref(1);
 export const videoFilterCat = ref(0);
 export const videoFilterStatus = ref('');
+export const videoFilterSource = ref(0);
+export const videoFilterPic = ref('');
+export const videoSort = ref('updated');
+export const videoRecycle = ref(false);
+export const videoRecycleCount = ref(0);
 
 export const playSources = ref<PlaySourceItem[]>([]);
 export const collectSources = ref<CollectSourceItem[]>([]);
@@ -256,6 +262,17 @@ export const sitePopup = reactive<SitePopupConfig>({
   content_html: '',
   version: 'v1',
   button_text: '我知道了',
+});
+export const siteConfig = reactive<SiteConfig>({
+  site_name: 'OpenVOD',
+  site_url: '',
+  logo_url: '',
+  favicon_url: '',
+  icp_no: '',
+  contact_email: '',
+  head_code: '',
+  footer_code: '',
+  footer_copyright: '',
 });
 
 export const memberGroups = ref<MemberGroupItem[]>([]);
@@ -385,13 +402,19 @@ export async function loadTabData(tab: TabKey, force = false) {
       }
       case 'videos': {
         const [v, ps, ma] = await Promise.all([
-          adminApi.listVideos(videoSearch.value, videoPage.value, videoFilterCat.value, videoFilterStatus.value),
+          adminApi.listVideos(videoSearch.value, videoPage.value, videoFilterCat.value, videoFilterStatus.value, {
+            sourceId: videoFilterSource.value,
+            pic: videoFilterPic.value,
+            sort: videoSort.value,
+            recycle: videoRecycle.value,
+          }),
           adminApi.listPlaySources(),
           adminApi.listMediaAssets(),
         ]);
         videos.value = v.items ?? [];
         videoTotal.value = v.pagination?.total ?? videos.value.length;
         videoTotalPages.value = Math.max(1, v.pagination?.total_pages ?? 1);
+        videoRecycleCount.value = v.recycle_count ?? 0;
         playSources.value = ps.items ?? [];
         mediaAssets.value = ma.items ?? [];
         break;
@@ -500,11 +523,13 @@ export async function loadTabData(tab: TabKey, force = false) {
         break;
       }
       case 'operations': {
-        const [gov, pop, fls] = await Promise.all([
+        const [sc, gov, pop, fls] = await Promise.all([
+          adminApi.getSiteConfig(),
           adminApi.getGovernance(),
           adminApi.getSitePopup(),
           adminApi.listLinks(),
         ]);
+        Object.assign(siteConfig, sc);
         Object.assign(governance, gov);
         Object.assign(sitePopup, pop);
         friendLinks.value = fls.items ?? [];

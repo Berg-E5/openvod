@@ -2,7 +2,9 @@
 import { reactive, ref } from 'vue';
 import {
   CheckCircle2,
+  Code2,
   Copy,
+  FileCode,
   KeyRound,
   Plus,
   Save,
@@ -13,7 +15,7 @@ import {
   Upload,
   UserCog,
 } from 'lucide-vue-next';
-import { adminApi, type MigrationReport, type PluginState, type StoreAppItem } from '../api/client';
+import { adminApi, type MigrationReport, type PluginState, type StoreAppItem, type ThemeFileEntry, type ThemeManifest } from '../api/client';
 import {
   activeTab,
   activeTheme,
@@ -165,6 +167,66 @@ async function saveThemeConfig() {
     toastSuccess('主题可视化配置已即时同步至前台');
   } catch (err) {
     toastError(err);
+  }
+}
+
+// --- V2.0 Online Theme Template File Editor ---
+const editorTheme = ref<ThemeManifest | null>(null);
+const editorFiles = ref<ThemeFileEntry[]>([]);
+const editorCurrentPath = ref('');
+const editorContent = ref('');
+const editorLoading = ref(false);
+const editorSaving = ref(false);
+
+async function openThemeEditor(t: ThemeManifest) {
+  editorTheme.value = t;
+  editorFiles.value = [];
+  editorCurrentPath.value = '';
+  editorContent.value = '';
+  editorLoading.value = true;
+  try {
+    const res = await adminApi.listThemeFiles(t.id);
+    editorFiles.value = res.items ?? [];
+    const first = editorFiles.value.find((f) => f.path === 'layouts/base.html') || editorFiles.value[0];
+    if (first) await selectThemeFile(first.path);
+  } catch (err) {
+    toastError(err);
+  } finally {
+    editorLoading.value = false;
+  }
+}
+
+async function selectThemeFile(relPath: string) {
+  if (!editorTheme.value) return;
+  editorCurrentPath.value = relPath;
+  editorLoading.value = true;
+  try {
+    const res = await adminApi.readThemeFile(editorTheme.value.id, relPath);
+    editorContent.value = res.content;
+  } catch (err) {
+    toastError(err);
+  } finally {
+    editorLoading.value = false;
+  }
+}
+
+async function saveThemeFile() {
+  if (!editorTheme.value || !editorCurrentPath.value) return;
+  editorSaving.value = true;
+  try {
+    await adminApi.writeThemeFile(editorTheme.value.id, editorCurrentPath.value, editorContent.value);
+    toastSuccess(`模板文件 ${editorCurrentPath.value} 已保存并实时热重载！`);
+  } catch (err) {
+    toastError(err);
+  } finally {
+    editorSaving.value = false;
+  }
+}
+
+function handleEditorKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    void saveThemeFile();
   }
 }
 
@@ -369,13 +431,63 @@ async function disable2FA() {
             <span class="tag blue">v{{ t.version }}</span>
           </div>
           <p style="margin:0 0 12px;font-size:12.5px;color:var(--text-muted)">引擎：{{ t.engine }} · 作者：{{ t.author }}</p>
-          <button v-if="activeTheme?.id === t.id" type="button" class="btn secondary sm" disabled>
-            <CheckCircle2 :size="13" /> 当前已启用
-          </button>
-          <button v-else type="button" class="btn primary sm" @click="activateTheme(t.id)">热切换启用</button>
+          <div class="ops">
+            <button v-if="activeTheme?.id === t.id" type="button" class="btn secondary sm" disabled>
+              <CheckCircle2 :size="13" /> 当前已启用
+            </button>
+            <button v-else type="button" class="btn primary sm" @click="activateTheme(t.id)">热切换启用</button>
+            <button v-if="isSuperAdmin" type="button" class="btn soft sm" @click="openThemeEditor(t)">
+              <Code2 :size="13" /> 在线编辑模板
+            </button>
+          </div>
         </div>
       </div>
     </div>
+
+    <!-- V2.0 Online Theme Template File Editor Drawer -->
+    <BaseDrawer
+      :open="!!editorTheme"
+      :title="`在线模板文件编辑器 — ${editorTheme?.name || ''}`"
+      subtitle="直接在线修改 Pongo2 HTML / CSS / JS 模板文件，保存后零重启即时热重载（支持 Ctrl+S）"
+      size="xl"
+      @close="editorTheme = null"
+    >
+      <div class="tpl-editor-grid">
+        <aside class="tpl-file-tree">
+          <div class="tpl-tree-head">模板目录 ({{ editorFiles.length }})</div>
+          <button
+            v-for="f in editorFiles"
+            :key="f.path"
+            type="button"
+            class="tpl-file-item"
+            :class="{ active: editorCurrentPath === f.path }"
+            @click="selectThemeFile(f.path)"
+          >
+            <FileCode :size="13" />
+            <span class="tpl-file-path">{{ f.path }}</span>
+          </button>
+        </aside>
+        <div class="tpl-code-pane">
+          <div class="tpl-code-bar">
+            <code>themes/{{ editorTheme?.id }}/{{ editorCurrentPath || '...' }}</code>
+            <span style="font-size:11.5px;color:var(--text-muted)">{{ editorLoading ? '读取中...' : `${editorContent.length} 字符 · 按 Ctrl+S 快速保存` }}</span>
+          </div>
+          <textarea
+            v-model="editorContent"
+            class="tpl-textarea"
+            spellcheck="false"
+            :disabled="editorLoading || !editorCurrentPath"
+            @keydown="handleEditorKeydown"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" class="btn secondary" @click="editorTheme = null">关闭</button>
+        <button type="button" class="btn primary" :disabled="editorSaving || !editorCurrentPath" @click="saveThemeFile">
+          <Save :size="14" /> {{ editorSaving ? '保存热重载中...' : '保存并热重载模板' }}
+        </button>
+      </template>
+    </BaseDrawer>
 
     <div v-if="activeTheme?.settings_schema?.length" class="card">
       <div class="card-header">
@@ -507,5 +619,85 @@ async function disable2FA() {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 16px;
+}
+.tpl-editor-grid {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 14px;
+  min-height: 520px;
+}
+.tpl-file-tree {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 560px;
+  overflow-y: auto;
+}
+.tpl-tree-head {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 4px;
+}
+.tpl-file-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.tpl-file-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tpl-file-item.active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 600;
+}
+.tpl-file-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpl-code-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tpl-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+.tpl-textarea {
+  flex: 1;
+  min-height: 490px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  resize: vertical;
+  tab-size: 2;
+}
+@media (max-width: 780px) {
+  .tpl-editor-grid { grid-template-columns: 1fr; }
 }
 </style>

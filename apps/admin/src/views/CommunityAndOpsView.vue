@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import {
+  ArrowRightLeft,
   CheckCircle2,
   Database,
   Download,
   ExternalLink,
+  Globe,
+  ImagePlus,
   Mail,
   Plus,
   RefreshCw,
@@ -14,7 +17,7 @@ import {
   Upload,
   Zap,
 } from 'lucide-vue-next';
-import { adminApi, type GovernanceConfig, type GuestbookItem } from '../api/client';
+import { adminApi, type DataReplaceResult, type GovernanceConfig, type GuestbookItem } from '../api/client';
 import {
   activeTab,
   comments,
@@ -26,6 +29,7 @@ import {
   refreshAll,
   seoTemplates,
   setupStatus,
+  siteConfig,
   sitePopup,
   smtpConfig,
   smtpHasPassword,
@@ -86,7 +90,99 @@ async function removeComment(id: number) {
   }
 }
 
-// --- SEO & Ops ---
+// --- SEO, Backup & V2.0 Data Replace Rescue Tool ---
+const seoOpsTab = ref<'seo' | 'replace'>('seo');
+const DR_SCHEMA: Record<string, { label: string; fields: { value: string; label: string }[] }> = {
+  videos: {
+    label: '影片主表 (videos)',
+    fields: [
+      { value: 'poster_url', label: '竖版海报地址 (poster_url)' },
+      { value: 'backdrop_url', label: '横版背景剧照 (backdrop_url)' },
+      { value: 'synopsis', label: '剧情简介 (synopsis)' },
+      { value: 'title', label: '影片标题 (title)' },
+      { value: 'sub_title', label: '副标题/别名 (sub_title)' },
+      { value: 'remarks', label: '清晰度/集数备注 (remarks)' },
+    ],
+  },
+  video_episodes: {
+    label: '规范化剧集表 (video_episodes)',
+    fields: [
+      { value: 'play_url', label: '播放地址 URL (play_url)' },
+      { value: 'title', label: '剧集标题 (title)' },
+    ],
+  },
+  video_downloads: {
+    label: '网盘下载表 (video_downloads)',
+    fields: [
+      { value: 'download_url', label: '网盘/磁力地址 (download_url)' },
+      { value: 'title', label: '资源名称 (title)' },
+      { value: 'extract_code', label: '提取码 (extract_code)' },
+    ],
+  },
+  articles: {
+    label: '影视资讯表 (articles)',
+    fields: [
+      { value: 'cover_url', label: '封面图地址 (cover_url)' },
+      { value: 'content_html', label: '文章正文 HTML (content_html)' },
+      { value: 'summary', label: '文章摘要 (summary)' },
+      { value: 'title', label: '文章标题 (title)' },
+    ],
+  },
+};
+
+const DR_PRESETS = [
+  { label: '替换海报图床域名', table: 'videos', field: 'poster_url', search: 'https://old-img.example.com', replace: 'https://new-img.example.com' },
+  { label: '替换播放地址域名', table: 'video_episodes', field: 'play_url', search: 'https://old-cdn.example.com', replace: 'https://new-cdn.example.com' },
+  { label: '替换网盘下载域名', table: 'video_downloads', field: 'download_url', search: 'https://pan.old.com', replace: 'https://pan.quark.cn' },
+  { label: '清理简介广告文本', table: 'videos', field: 'synopsis', search: '【某资源站广告】', replace: '' },
+  { label: '替换资讯正文内容', table: 'articles', field: 'content_html', search: 'http://old-site.com', replace: 'https://new-site.com' },
+];
+
+const drForm = reactive({ table: 'videos', field: 'poster_url', search: '', replace: '' });
+const drFields = computed(() => DR_SCHEMA[drForm.table]?.fields ?? []);
+const drResult = ref<DataReplaceResult | null>(null);
+const drBusy = ref(false);
+
+function onDrTableChange() {
+  drForm.field = drFields.value[0]?.value ?? '';
+  drResult.value = null;
+}
+
+function applyDrPreset(p: (typeof DR_PRESETS)[number]) {
+  drForm.table = p.table;
+  drForm.field = p.field;
+  drForm.search = p.search;
+  drForm.replace = p.replace;
+  drResult.value = null;
+}
+
+async function runDataReplace(dryRun: boolean) {
+  if (!drForm.search) return toastError('请输入要查找替换的原文本或旧域名');
+  if (!dryRun) {
+    const ok = await confirmAction({
+      title: '确认执行全库批量替换？',
+      message: `即将把 ${drForm.table}.${drForm.field} 中包含「${drForm.search}」的记录替换为「${drForm.replace || '(空字符串/删除)'}」${drResult.value ? `（预览命中 ${drResult.value.matched} 条）` : ''}。建议先导出 JSON 备份，确认执行？`,
+      danger: true,
+      confirmText: '确认批量替换',
+    });
+    if (!ok) return;
+  }
+  drBusy.value = true;
+  try {
+    const res = await adminApi.dataReplace({ ...drForm, dry_run: dryRun });
+    drResult.value = res;
+    if (dryRun) {
+      toastSuccess(`预览完成：共命中 ${res.matched} 条记录（未修改数据库）`);
+    } else {
+      toastSuccess(`批量替换完成：共更新 ${res.updated} 条记录，全站热点缓存已自动刷新！`);
+    }
+  } catch (err) {
+    toastError(err);
+  } finally {
+    drBusy.value = false;
+  }
+}
+
 async function saveSEO() {
   try {
     await adminApi.saveSEOTemplates({ ...seoTemplates });
@@ -158,10 +254,40 @@ async function handleRestoreFile(ev: Event) {
   }
 }
 
-// --- Operations: UGC Governance, Site Popup, Links, SMTP & Global Keys ---
-const opsTab = ref<'gov' | 'popup' | 'links' | 'smtp' | 'keys'>('gov');
+// --- Operations: Global Site Settings, UGC Governance, Site Popup, Links, SMTP & Global Keys ---
+const opsTab = ref<'site' | 'gov' | 'popup' | 'links' | 'smtp' | 'keys'>('site');
+const uploadingSiteImg = ref<'' | 'logo' | 'favicon'>('');
 const testEmailTo = ref('');
 const sendingTestMail = ref(false);
+
+async function saveSiteCfg() {
+  try {
+    const saved = await adminApi.saveSiteConfig({ ...siteConfig });
+    Object.assign(siteConfig, saved);
+    toastSuccess('全站基础设置已保存，所有 5 套官方主题即时生效！');
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+async function handleSiteImageUpload(kind: 'logo' | 'favicon', e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  input.value = '';
+  uploadingSiteImg.value = kind;
+  try {
+    const res = await adminApi.uploadImage(file);
+    if (kind === 'logo') siteConfig.logo_url = res.url;
+    else siteConfig.favicon_url = res.url;
+    toastSuccess('图片已上传并自动填入地址');
+  } catch (err) {
+    toastError(err);
+  } finally {
+    uploadingSiteImg.value = '';
+  }
+}
 
 async function saveSMTP() {
   try {
@@ -356,64 +482,133 @@ async function saveKeys() {
     </div>
   </section>
 
-  <!-- 3. SEO Templates & Ops Toolbox -->
+  <!-- 3. SEO Templates, Backup & V2.0 Data Replace Rescue Tool -->
   <section v-else-if="activeTab === 'seo_ops'">
     <div class="page-head">
       <div class="page-title-wrap">
-        <h1>动态 SEO 变量模板引擎与运维工具箱</h1>
-        <p>可视化定制全站页面 SEO 元信息，一键刷盘热度缓冲与重建检索索引。</p>
+        <h1>SEO 变量模板与数据替换急救箱</h1>
+        <p>定制全站动态 SEO 元信息、一键刷盘/清缓存/备份恢复，以及图床/播放域名全库批量替换。</p>
       </div>
-      <button type="button" class="btn primary" @click="saveSEO"><Save :size="14" /> 保存并热生效</button>
-    </div>
-
-    <div class="toolbar">
-      <div class="toolbar-group">
-        <button type="button" class="btn soft" @click="flushHits"><Zap :size="14" /> 立即刷盘点击量</button>
-        <button type="button" class="btn secondary" @click="purgeHotCache"><RefreshCw :size="14" /> 清理全站热点缓存</button>
-        <button type="button" class="btn secondary" @click="reindexSearch"><RefreshCw :size="14" /> 重建检索索引</button>
-        <button v-if="isSuperAdmin" type="button" class="btn secondary" @click="exportBackup('json')"><Download :size="14" /> 导出 JSON 备份</button>
-        <button v-if="isSuperAdmin" type="button" class="btn secondary" :disabled="restoring" @click="triggerRestorePicker"><Upload :size="14" /> {{ restoring ? '恢复中...' : '导入 JSON 恢复' }}</button>
-        <input ref="restoreInput" type="file" accept=".json,application/json" style="display:none" @change="handleRestoreFile" />
-        <button v-if="isSuperAdmin && setupStatus.db_driver === 'sqlite'" type="button" class="btn secondary" @click="exportBackup('sqlite')"><Database :size="14" /> 导出 SQLite 快照</button>
-      </div>
-      <div class="toolbar-group">
-        <a href="/metrics" target="_blank" class="btn secondary sm">Prometheus /metrics <ExternalLink :size="12" /></a>
-        <a href="/manifest.json" target="_blank" class="btn secondary sm">PWA Manifest <ExternalLink :size="12" /></a>
-        <a href="/sitemap.xml" target="_blank" class="btn secondary sm">Sitemap <ExternalLink :size="12" /></a>
-        <a href="/robots.txt" target="_blank" class="btn secondary sm">robots.txt <ExternalLink :size="12" /></a>
+      <div class="ops">
+        <div class="seg-tabs" style="margin:0">
+          <button type="button" class="seg-tab" :class="{ active: seoOpsTab === 'seo' }" @click="seoOpsTab = 'seo'">SEO 模板与备份运维</button>
+          <button v-if="isSuperAdmin" type="button" class="seg-tab" :class="{ active: seoOpsTab === 'replace' }" @click="seoOpsTab = 'replace'">
+            <ArrowRightLeft :size="13" style="margin-right:4px" /> 批量数据替换急救箱
+          </button>
+        </div>
+        <button v-if="seoOpsTab === 'seo'" type="button" class="btn primary" @click="saveSEO"><Save :size="14" /> 保存 SEO 模板</button>
       </div>
     </div>
 
-    <div class="card">
+    <template v-if="seoOpsTab === 'seo'">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <button type="button" class="btn soft" @click="flushHits"><Zap :size="14" /> 立即刷盘点击量</button>
+          <button type="button" class="btn secondary" @click="purgeHotCache"><RefreshCw :size="14" /> 清理全站热点缓存</button>
+          <button type="button" class="btn secondary" @click="reindexSearch"><RefreshCw :size="14" /> 重建检索索引</button>
+          <button v-if="isSuperAdmin" type="button" class="btn secondary" @click="exportBackup('json')"><Download :size="14" /> 导出 JSON 备份</button>
+          <button v-if="isSuperAdmin" type="button" class="btn secondary" :disabled="restoring" @click="triggerRestorePicker"><Upload :size="14" /> {{ restoring ? '恢复中...' : '导入 JSON 恢复' }}</button>
+          <input ref="restoreInput" type="file" accept=".json,application/json" style="display:none" @change="handleRestoreFile" />
+          <button v-if="isSuperAdmin && setupStatus.db_driver === 'sqlite'" type="button" class="btn secondary" @click="exportBackup('sqlite')"><Database :size="14" /> 导出 SQLite 快照</button>
+        </div>
+        <div class="toolbar-group">
+          <a href="/metrics" target="_blank" class="btn secondary sm">Prometheus /metrics <ExternalLink :size="12" /></a>
+          <a href="/manifest.json" target="_blank" class="btn secondary sm">PWA Manifest <ExternalLink :size="12" /></a>
+          <a href="/sitemap.xml" target="_blank" class="btn secondary sm">Sitemap <ExternalLink :size="12" /></a>
+          <a href="/robots.txt" target="_blank" class="btn secondary sm">robots.txt <ExternalLink :size="12" /></a>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">页面 SEO 变量模板</h3>
+          <span style="font-size:12px;color:var(--text-muted)">支持 <code>{site_name}</code> <code>{title}</code> <code>{remarks}</code> <code>{year}</code> <code>{region}</code> <code>{category}</code> <code>{actors}</code> <code>{episode}</code></span>
+        </div>
+        <div class="card-body">
+          <div class="form-grid">
+            <label class="field">首页 Title <input v-model="seoTemplates.home_title" /></label>
+            <label class="field">首页 Keywords <input v-model="seoTemplates.home_keywords" /></label>
+            <label class="field">首页 Description <input v-model="seoTemplates.home_description" /></label>
+            <label class="field">分类片库 Title <input v-model="seoTemplates.category_title" /></label>
+            <label class="field">影片详情 Title <input v-model="seoTemplates.detail_title" /></label>
+            <label class="field">影片详情 Keywords <input v-model="seoTemplates.detail_keywords" /></label>
+            <label class="field">影片详情 Description <input v-model="seoTemplates.detail_description" /></label>
+            <label class="field">播放页 Title <input v-model="seoTemplates.play_title" /></label>
+            <label class="field">资讯页 Title <input v-model="seoTemplates.news_title" /></label>
+            <label class="field">明星页 Title <input v-model="seoTemplates.actor_title" /></label>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- MacCMS-Grade Data Replace Rescue Tool -->
+    <div v-else class="card">
       <div class="card-header">
-        <h3 class="card-title">页面 SEO 变量模板</h3>
-        <span style="font-size:12px;color:var(--text-muted)">支持 <code>{site_name}</code> <code>{title}</code> <code>{remarks}</code> <code>{year}</code> <code>{region}</code> <code>{category}</code> <code>{actors}</code> <code>{episode}</code></span>
+        <h3 class="card-title"><ArrowRightLeft :size="15" /> 全库数据批量替换（图床换域名 / 播放源换域名 / 批量去广告）</h3>
+        <span class="tag amber">仅限超级管理员 · 支持预览命中数后再执行</span>
       </div>
       <div class="card-body">
-        <div class="form-grid">
-          <label class="field">首页 Title <input v-model="seoTemplates.home_title" /></label>
-          <label class="field">首页 Keywords <input v-model="seoTemplates.home_keywords" /></label>
-          <label class="field">首页 Description <input v-model="seoTemplates.home_description" /></label>
-          <label class="field">分类片库 Title <input v-model="seoTemplates.category_title" /></label>
-          <label class="field">影片详情 Title <input v-model="seoTemplates.detail_title" /></label>
-          <label class="field">影片详情 Keywords <input v-model="seoTemplates.detail_keywords" /></label>
-          <label class="field">影片详情 Description <input v-model="seoTemplates.detail_description" /></label>
-          <label class="field">播放页 Title <input v-model="seoTemplates.play_title" /></label>
-          <label class="field">资讯页 Title <input v-model="seoTemplates.news_title" /></label>
-          <label class="field">明星页 Title <input v-model="seoTemplates.actor_title" /></label>
+        <div style="margin-bottom:14px">
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">站长高频急救场景（一键填充表与字段）：</div>
+          <div class="ops" style="flex-wrap:wrap">
+            <button v-for="p in DR_PRESETS" :key="p.label" type="button" class="btn soft sm" @click="applyDrPreset(p)">
+              {{ p.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:14px">
+          <label class="field">目标数据表
+            <select v-model="drForm.table" @change="onDrTableChange">
+              <option v-for="(meta, tbl) in DR_SCHEMA" :key="tbl" :value="tbl">{{ meta.label }}</option>
+            </select>
+          </label>
+          <label class="field">目标字段（白名单安全保护）
+            <select v-model="drForm.field" @change="drResult = null">
+              <option v-for="f in drFields" :key="f.value" :value="f.value">{{ f.label }}</option>
+            </select>
+          </label>
+          <label class="field">查找内容（旧域名或需清理文本）
+            <input v-model="drForm.search" placeholder="如：https://old-pic.example.com" @input="drResult = null" />
+          </label>
+          <label class="field">替换为（留空表示删除该段文本）
+            <input v-model="drForm.replace" placeholder="如：https://new-pic.example.com" />
+          </label>
+        </div>
+
+        <div class="ops">
+          <button type="button" class="btn secondary" :disabled="drBusy" @click="runDataReplace(true)">
+            1. 预览命中条数（安全不写库）
+          </button>
+          <button type="button" class="btn danger" :disabled="drBusy" @click="runDataReplace(false)">
+            2. 确认执行批量替换
+          </button>
+        </div>
+
+        <div v-if="drResult" class="batch-bar" style="margin-top:16px;margin-bottom:0">
+          <span>
+            表 <code>{{ drResult.table }}.{{ drResult.field }}</code>：
+            <template v-if="drResult.dry_run">
+              预览共命中 <strong class="num">{{ drResult.matched }}</strong> 条记录（尚未修改数据库）。
+            </template>
+            <template v-else>
+              已成功替换更新 <strong class="num">{{ drResult.updated }}</strong> 条记录！
+            </template>
+          </span>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- 4. Operations: UGC Governance, Popup, Links & Keys -->
+  <!-- 4. Operations: Global Site Settings, UGC Governance, Popup, Links, SMTP & Keys -->
   <section v-else-if="activeTab === 'operations'">
     <div class="page-head">
       <div class="page-title-wrap">
-        <h1>UGC 审核治理与站长运营中心</h1>
-        <p>集中管理评论/求片审核、敏感词自动打码、全站维护开关、防失联弹窗、友链与全局密钥。</p>
+        <h1>站点基础设置与运营治理中心</h1>
+        <p>独立跨主题全站品牌/Logo/备案号/统计代码设置，以及 UGC 审核、弹窗、友链、SMTP 与密钥管理。</p>
       </div>
-      <div class="seg-tabs" style="margin:0">
+      <div class="seg-tabs" style="margin:0;flex-wrap:wrap">
+        <button type="button" class="seg-tab" :class="{ active: opsTab === 'site' }" @click="opsTab = 'site'">站点基础设置</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'gov' }" @click="opsTab = 'gov'">UGC 与安全治理</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'popup' }" @click="opsTab = 'popup'">防失联弹窗</button>
         <button type="button" class="seg-tab" :class="{ active: opsTab === 'links' }" @click="opsTab = 'links'">友情链接</button>
@@ -422,7 +617,68 @@ async function saveKeys() {
       </div>
     </div>
 
-    <div v-if="opsTab === 'gov'" class="card">
+    <!-- V2.0 Standalone Cross-Theme Site Settings -->
+    <div v-if="opsTab === 'site'" class="card">
+      <div class="card-header">
+        <h3 class="card-title"><Globe :size="15" /> 站点基础设置（跨主题持久化生效）</h3>
+        <button v-if="isSuperAdmin" type="button" class="btn primary sm" @click="saveSiteCfg"><Save :size="13" /> 保存全站设置</button>
+      </div>
+      <div class="card-body">
+        <div class="batch-bar" style="margin-bottom:16px">
+          <span>这里的站点名称、Logo、Favicon、ICP 备案号与统计代码将自动注入全部 5 套官方主题，切换主题不会丢失任何站点品牌与统计代码。</span>
+        </div>
+        <div class="form-grid">
+          <label class="field">网站名称 (Site Name)
+            <input v-model="siteConfig.site_name" placeholder="如：LumaVOD 影院" />
+          </label>
+          <label class="field">网站主域名 (Site URL)
+            <input v-model="siteConfig.site_url" placeholder="https://lumavod.com" />
+          </label>
+          <div class="field">
+            <span>网站 Logo 图片 URL（留空使用内置矢量图标）</span>
+            <div class="inline-row">
+              <input v-model="siteConfig.logo_url" placeholder="https://... 或点击上传" style="flex:1" />
+              <label class="btn secondary sm" style="cursor:pointer;white-space:nowrap">
+                <ImagePlus :size="13" /> {{ uploadingSiteImg === 'logo' ? '上传中' : '上传 Logo' }}
+                <input type="file" accept="image/*" style="display:none" @change="handleSiteImageUpload('logo', $event)" />
+              </label>
+            </div>
+            <img v-if="siteConfig.logo_url" :src="siteConfig.logo_url" style="margin-top:8px;height:32px;width:auto;object-fit:contain;border-radius:4px" alt="logo" />
+          </div>
+          <div class="field">
+            <span>浏览器标签图标 Favicon URL</span>
+            <div class="inline-row">
+              <input v-model="siteConfig.favicon_url" placeholder="/pwa-icon.svg 或上传 .ico/.png" style="flex:1" />
+              <label class="btn secondary sm" style="cursor:pointer;white-space:nowrap">
+                <ImagePlus :size="13" /> {{ uploadingSiteImg === 'favicon' ? '上传中' : '上传图标' }}
+                <input type="file" accept="image/*,.ico" style="display:none" @change="handleSiteImageUpload('favicon', $event)" />
+              </label>
+            </div>
+          </div>
+          <label class="field">ICP 备案号（展示在全站页脚）
+            <input v-model="siteConfig.icp_no" placeholder="如：京ICP备2026000001号" />
+          </label>
+          <label class="field">站长联系邮箱 / 商务合作
+            <input v-model="siteConfig.contact_email" placeholder="admin@lumavod.com" />
+          </label>
+        </div>
+
+        <label class="field" style="margin-top:14px">页脚版权声明文案
+          <input v-model="siteConfig.footer_copyright" placeholder="© 2026 LumaVOD 影院 · 本站资源均来自互联网" />
+        </label>
+
+        <div class="form-grid" style="margin-top:14px">
+          <label class="field">自定义 &lt;head&gt; 注入代码（搜索引擎验证 meta / 自定义样式）
+            <textarea v-model="siteConfig.head_code" rows="4" style="font-family:var(--font-mono)" placeholder='<meta name="google-site-verification" content="..." />' />
+          </label>
+          <label class="field">页脚统计代码（51.la / Google Analytics / Umami / 客服 JS）
+            <textarea v-model="siteConfig.footer_code" rows="4" style="font-family:var(--font-mono)" placeholder='<script defer src="https://umami.example.com/script.js"></script>' />
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="opsTab === 'gov'" class="card">
       <div class="card-header">
         <h3 class="card-title">UGC 审核开关、敏感词库与站点维护模式</h3>
         <button type="button" class="btn primary sm" @click="saveGov"><Save :size="13" /> 保存治理配置</button>

@@ -67,7 +67,7 @@ function switchDomain(domainId: DomainKey) {
           </span>
           <span class="brand-text">
             <strong>OpenVOD</strong>
-            <span class="brand-ver">v1.8</span>
+            <span class="brand-ver">v2.0</span>
           </span>
         </button>
 
@@ -255,7 +255,8 @@ function switchDomain(domainId: DomainKey) {
 .topbar-left, .topbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .brand-btn {
@@ -350,6 +351,8 @@ function switchDomain(domainId: DomainKey) {
   background: var(--bg-subtle);
   color: var(--text-muted);
   font-size: 12.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
@@ -373,6 +376,8 @@ function switchDomain(domainId: DomainKey) {
   padding: 3px 8px;
   border-radius: 999px;
   font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--bg-subtle);
   border: 1px solid var(--border-color);
   color: var(--text-muted);

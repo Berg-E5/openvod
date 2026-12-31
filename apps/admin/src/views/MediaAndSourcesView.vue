@@ -2,11 +2,13 @@
 import { reactive, ref } from 'vue';
 import {
   Activity,
+  ArrowRightLeft,
   Edit3,
   GitMerge,
   HardDriveUpload,
   Plus,
   RefreshCw,
+  Save,
   Trash2,
 } from 'lucide-vue-next';
 import { adminApi, type DuplicateGroupItem, type MediaAssetItem, type PlaySourceItem } from '../api/client';
@@ -19,7 +21,9 @@ import {
   lastHealthReport,
   mediaAssets,
   missingSearches,
+  navigate,
   playSources,
+  promptInput,
   refreshAll,
   scanDuplicates,
   toastError,
@@ -29,8 +33,70 @@ import {
 import BaseDrawer from '../components/ui/BaseDrawer.vue';
 import BaseSwitch from '../components/ui/BaseSwitch.vue';
 
-// --- Play Sources ---
+// --- Play Sources + V2.0 Batch Player Maintenance ---
+const selectedPSIds = ref<number[]>([]);
+const savingSort = ref(false);
 const psForm = reactive({ code: '', name: '', source_type: 'external_m3u8', primary_parser: '', fallback_parsers_text: '' });
+
+function toggleAllPS(e: Event) {
+  const checked = (e.target as HTMLInputElement).checked;
+  selectedPSIds.value = checked ? playSources.value.map((p) => p.id) : [];
+}
+
+async function runBatchPS(action: string) {
+  if (!selectedPSIds.value.length) return toastError('请先勾选至少一条播放线路');
+  let primaryParser = '';
+  if (action === 'set_parser') {
+    const val = await promptInput({
+      title: '批量设置解析接口前缀',
+      message: `为已勾选的 ${selectedPSIds.value.length} 条线路统一设置主解析接口 URL（留空则清除）：`,
+      placeholder: 'https://parse.example.com/?url=',
+      confirmText: '应用解析接口',
+    });
+    if (val === null) return;
+    primaryParser = val.trim();
+  } else if (action === 'purge_episodes') {
+    if (!(await confirmAction({
+      title: '批量清空选中线路剧集',
+      message: `将永久清空已勾选的 ${selectedPSIds.value.length} 条播放线路在全库中的所有剧集记录（保留影片本身与线路配置）。确认执行？`,
+      danger: true,
+      confirmText: '清空剧集',
+    }))) return;
+  } else if (action === 'delete') {
+    if (!(await confirmAction({
+      title: '批量删除播放线路',
+      message: `确认删除已勾选的 ${selectedPSIds.value.length} 条播放线路及其全部关联剧集？此操作不可恢复！`,
+      danger: true,
+      confirmText: '彻底删除',
+    }))) return;
+  }
+  try {
+    const res = await adminApi.batchPlaySources({
+      ids: selectedPSIds.value,
+      action,
+      primary_parser: primaryParser,
+    });
+    selectedPSIds.value = [];
+    toastSuccess(`批量线路运维完成，共影响 ${res.affected} 条记录`);
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+async function saveAllPSSort() {
+  savingSort.value = true;
+  try {
+    const items = playSources.value.map((p) => ({ id: p.id, sort_order: Number(p.sort_order) || 0 }));
+    const res = await adminApi.savePlaySourcesSort(items);
+    toastSuccess(`已保存 ${res.updated} 条播放线路排序权重`);
+    await refreshAll();
+  } catch (err) {
+    toastError(err);
+  } finally {
+    savingSort.value = false;
+  }
+}
 const editingPS = ref<PlaySourceItem | null>(null);
 const psEdit = reactive({
   id: 0,
@@ -256,12 +322,20 @@ async function runProbe() {
 </script>
 
 <template>
-  <!-- 1. Play Sources -->
+  <!-- 1. Play Sources + V2.0 Batch Player Maintenance -->
   <section v-if="activeTab === 'sources'">
     <div class="page-head">
       <div class="page-title-wrap">
-        <h1>播放线路与解析器管理</h1>
-        <p>支持排序、行内启停开关、多备用解析接口降级、M3U8 去广告与播放页提示横幅。</p>
+        <h1>播放线路与批量解析维护</h1>
+        <p>支持批量启停、批量改解析接口、批量清空失效线路剧集、行内排序一键保存与去广告。</p>
+      </div>
+      <div class="ops">
+        <button type="button" class="btn secondary" @click="navigate('seo_ops')">
+          <ArrowRightLeft :size="14" /> 批量替换播放域名
+        </button>
+        <button type="button" class="btn primary" :disabled="savingSort" @click="saveAllPSSort">
+          <Save :size="14" /> {{ savingSort ? '保存中...' : '保存全部排序' }}
+        </button>
       </div>
     </div>
 
@@ -279,16 +353,38 @@ async function runProbe() {
       <button type="submit" class="btn primary"><Plus :size="15" /> 添加线路</button>
     </form>
 
+    <div v-if="selectedPSIds.length" class="batch-bar">
+      <strong>已勾选 {{ selectedPSIds.length }} 条线路：</strong>
+      <button type="button" class="btn secondary sm" @click="runBatchPS('enable')">批量启用</button>
+      <button type="button" class="btn secondary sm" @click="runBatchPS('disable')">批量停用</button>
+      <button type="button" class="btn soft sm" @click="runBatchPS('set_parser')">批量设置解析接口</button>
+      <button type="button" class="btn danger sm" @click="runBatchPS('purge_episodes')">清空选中线路全部剧集</button>
+      <button type="button" class="btn danger sm" @click="runBatchPS('delete')">批量删除线路</button>
+    </div>
+
     <div class="table-wrap">
       <table class="data-table">
-        <thead><tr><th>ID</th><th>Code</th><th>线路名称</th><th>类型</th><th>排序</th><th>启用</th><th>去广告 / 提示横幅</th><th style="width:150px">操作</th></tr></thead>
+        <thead>
+          <tr>
+            <th style="width:36px"><input type="checkbox" :checked="playSources.length > 0 && selectedPSIds.length === playSources.length" @change="toggleAllPS" /></th>
+            <th>ID</th>
+            <th>Code</th>
+            <th>线路名称</th>
+            <th>类型</th>
+            <th style="width:92px">排序（可改）</th>
+            <th>启用</th>
+            <th>去广告 / 解析 / 提示横幅</th>
+            <th style="width:140px">操作</th>
+          </tr>
+        </thead>
         <tbody>
           <tr v-for="ps in playSources" :key="ps.id">
+            <td><input v-model="selectedPSIds" type="checkbox" :value="ps.id" /></td>
             <td><code>#{{ ps.id }}</code></td>
             <td><code>{{ ps.code }}</code></td>
             <td><strong>{{ ps.name }}</strong></td>
             <td><span class="tag blue">{{ ps.source_type }}</span></td>
-            <td class="num">{{ ps.sort_order }}</td>
+            <td><input v-model.number="ps.sort_order" type="number" class="cell-input num" style="width:70px" /></td>
             <td><BaseSwitch :model-value="ps.is_enabled" size="sm" @update:model-value="(val) => togglePS(ps, val)" /></td>
             <td class="mono-truncate">
               <span v-if="ps.parser_config?.enable_ad_filter" class="tag green" style="margin-right:6px">去广告</span>

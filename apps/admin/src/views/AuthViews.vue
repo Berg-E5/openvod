@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { reactive, ref, watch } from 'vue';
 import { CheckCircle2, Database, KeyRound, Lock, Shield, Sparkles, User } from 'lucide-vue-next';
 import { adminApi, setToken } from '../api/client';
 import {
@@ -19,10 +19,19 @@ const setupForm = reactive({
   admin_username: 'admin',
   admin_email: 'admin@openvod.local',
   admin_password: '',
-  admin_path: '',
-  db_driver: 'sqlite',
+  admin_path: setupStatus.value.admin_path || '',
+  db_driver: setupStatus.value.db_driver || 'sqlite',
   db_dsn: './data/openvod.db',
 });
+
+watch(
+  () => setupStatus.value,
+  (st) => {
+    if (!setupForm.admin_path && st.admin_path) setupForm.admin_path = st.admin_path;
+    if (st.db_driver) setupForm.db_driver = st.db_driver;
+  },
+  { immediate: true, deep: true },
+);
 
 async function handleSetupTestDB() {
   try {
@@ -50,6 +59,12 @@ async function handleLogin() {
   loading.value = true;
   try {
     const res = await adminApi.login(loginForm.identifier, loginForm.password, loginForm.totp_code);
+    if (res.user.role !== 'super_admin' && res.user.role !== 'editor') {
+      setToken('');
+      currentUser.value = null;
+      toastError(new Error('该账号为普通会员账号，请前往网站前台登录；管理后台仅限管理员账号访问'));
+      return;
+    }
     setToken(res.access_token);
     currentUser.value = res.user;
     await refreshAll();
@@ -78,7 +93,7 @@ async function handleLogin() {
       <div class="card-body">
         <div class="form-grid">
           <label class="field">站点名称 <input v-model="setupForm.site_name" /></label>
-          <label class="field">隐藏后台路径（留空自动随机生成） <input v-model="setupForm.admin_path" placeholder="/panel-xxxx" /></label>
+          <label class="field">隐藏后台路径（默认沿用当前配置，留空自动随机生成） <input v-model="setupForm.admin_path" placeholder="/panel-xxxx" /></label>
           <label class="field">管理员账号 <input v-model="setupForm.admin_username" /></label>
           <label class="field">管理员密码（至少 6 位） <input v-model="setupForm.admin_password" type="password" /></label>
           <label class="field">数据库驱动
@@ -113,16 +128,16 @@ async function handleLogin() {
           </span>
           <div>
             <strong>OpenVOD CMS</strong>
-            <span class="tag blue" style="margin-left:8px">v1.8</span>
+            <span class="tag blue" style="margin-left:8px">v2.0</span>
           </div>
         </div>
         <h2>现代化开源影视内容管理控制台</h2>
         <p class="brand-desc">面向专业站长与开发者的 Go + Vue 3 工业级中后台，轻快明亮、高密度高效运维。</p>
         <ul class="feature-list">
-          <li><CheckCircle2 :size="16" /> 二级树形分类管理、行内快编与一键数据转移</li>
-          <li><CheckCircle2 :size="16" /> MacCMS JSON/XML 采集连通测试、单源过滤与精准补片</li>
-          <li><CheckCircle2 :size="16" /> 自有原片 SHA-256 秒传与 FFmpeg ABR HLS AES-128 加密切片</li>
-          <li><CheckCircle2 :size="16" /> 会员组分分类 5 维权限矩阵、多周期积分与全链路商业闭环</li>
+          <li><CheckCircle2 :size="16" /> 采集中心一体化：全源一键采当天、可视化定时计划、内置资源库与实时进度条</li>
+          <li><CheckCircle2 :size="16" /> 双模剧集编辑器（批量文本 ↔ 表格）、一键校正集号/倒序、回收站与图片直传</li>
+          <li><CheckCircle2 :size="16" /> 站长急救箱：全库数据批量替换（预览命中数）、播放线路批处理与跨主题全局设置</li>
+          <li><CheckCircle2 :size="16" /> 5 套官方主题零重启切换 + 模板文件在线热编辑，单二进制即开即用</li>
         </ul>
       </section>
 

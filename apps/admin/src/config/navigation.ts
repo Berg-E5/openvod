@@ -79,8 +79,8 @@ export const NAV_ITEMS: NavItem[] = [
   // 5. 运营互动
   { id: 'feedback', domain: 'community', label: '报错工单与求片', desc: '播放异常报错工单处理与求片留言板回复', icon: 'MessageSquareWarning', keywords: ['报错', '求片', '留言', 'gbook', 'report'] },
   { id: 'comments', domain: 'community', label: '影评审核', desc: '先审后发影评审核通过与违规内容清理', icon: 'MessageSquareCheck', keywords: ['评论', '影评', '审核', 'comment'] },
-  { id: 'seo_ops', domain: 'community', label: 'SEO 模板与维护', desc: '动态变量 SEO 模板、点击量刷盘与重建检索索引', icon: 'SearchCheck', keywords: ['seo', 'sitemap', '索引', '刷盘'] },
-  { id: 'operations', domain: 'community', label: 'UGC 治理与运营', desc: '审核与敏感词开关、维护模式、防失联弹窗、友链与密钥', icon: 'SlidersHorizontal', keywords: ['治理', '敏感词', '维护', '弹窗', '友链', '密钥'] },
+  { id: 'seo_ops', domain: 'community', label: 'SEO 模板与数据替换', desc: '动态变量 SEO 模板、全库域名/文案批量替换急救箱与备份恢复', icon: 'SearchCheck', keywords: ['seo', 'sitemap', '索引', '刷盘', '替换', '域名', 'datareplace', '图床', '备份'] },
+  { id: 'operations', domain: 'community', label: '站点设置与治理', desc: '跨主题全局站名/Logo/备案号/统计代码、UGC 治理、弹窗、友链、SMTP 与密钥', icon: 'SlidersHorizontal', keywords: ['站点', 'logo', '备案', '统计', '治理', '敏感词', '维护', '弹窗', '友链', '密钥', 'smtp'] },
 
   // 6. 生态安全
   { id: 'store', domain: 'system', label: '官方应用商店', desc: 'TVBox 源接口、苹果CMS v10 无损迁移器一键安装', icon: 'Store', keywords: ['商店', 'tvbox', '迁移', 'store'] },
