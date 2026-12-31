@@ -3,29 +3,34 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% if seo_meta and seo_meta.Title %}{{ seo_meta.Title }}{% else %}{% block title %}{{ theme_settings.site_title|default:"OpenVOD" }}{% endblock %}{% endif %}</title>
+  <title>{% if seo_meta and seo_meta.Title %}{{ seo_meta.Title }}{% else %}{% block title %}{% if site_config and site_config.SiteName %}{{ site_config.SiteName }}{% else %}{{ theme_settings.site_title|default:"OpenVOD" }}{% endif %}{% endblock %}{% endif %}</title>
   {% if seo_meta and seo_meta.Keywords %}<meta name="keywords" content="{{ seo_meta.Keywords }}" />{% endif %}
   {% if seo_meta and seo_meta.Description %}<meta name="description" content="{{ seo_meta.Description }}" />{% endif %}
   {% if seo_meta and seo_meta.Title %}<meta property="og:title" content="{{ seo_meta.Title }}" />{% endif %}
   {% if seo_meta and seo_meta.Description %}<meta property="og:description" content="{{ seo_meta.Description }}" />{% endif %}
   {% if seo_meta and seo_meta.Image %}<meta property="og:image" content="{{ seo_meta.Image }}" />{% endif %}
   <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="/pwa-icon.svg" />
+  {% if site_config and site_config.FaviconURL %}<link rel="icon" href="{{ site_config.FaviconURL }}" />{% else %}<link rel="icon" type="image/svg+xml" href="/pwa-icon.svg" />{% endif %}
   <meta name="theme-color" content="#0f1024" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="stylesheet" href="/theme-assets/style.css?theme={{ theme.ID }}&v={{ theme.Version }}" />
   <style>:root { --brand: {{ theme_settings.primary_color|default:"#E11D48" }}; }</style>
+  {% if site_config and site_config.HeadCode %}{{ site_config.HeadCode|safe }}{% endif %}
   {% block head %}{% endblock %}
 </head>
 <body>
   <header class="navbar">
     <div class="container nav-inner">
       <a class="brand" href="/">
+        {% if site_config and site_config.LogoURL %}
+        <img src="{{ site_config.LogoURL }}" alt="{{ site_config.SiteName }}" style="height:26px;width:auto;max-width:140px;object-fit:contain;border-radius:4px" />
+        {% else %}
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect width="24" height="24" rx="6" fill="currentColor" fill-opacity="0.16"/>
           <path d="M9.5 7.5L16.5 12L9.5 16.5V7.5Z" fill="currentColor"/>
         </svg>
-        <span>{{ theme_settings.site_title|default:"OpenVOD" }}</span>
+        {% endif %}
+        <span>{% if site_config and site_config.SiteName %}{{ site_config.SiteName }}{% else %}{{ theme_settings.site_title|default:"OpenVOD" }}{% endif %}</span>
       </a>
       <nav class="nav-links" aria-label="主导航">
         <a href="/">首页</a>
@@ -72,7 +77,7 @@
         {% endfor %}
       </div>
       {% endif %}
-      <p>{{ theme_settings.footer_notice }}</p>
+      <p>{% if site_config and site_config.FooterCopyright %}{{ site_config.FooterCopyright }}{% else %}{{ theme_settings.footer_notice }}{% endif %}{% if site_config and site_config.ICPNo %} · {{ site_config.ICPNo }}{% endif %}{% if site_config and site_config.ContactEmail %} · 联系：{{ site_config.ContactEmail }}{% endif %}</p>
     </div>
   </footer>
 
@@ -138,15 +143,15 @@
       </div>
       <div id="auth-error" class="auth-alert hidden"></div>
       <div id="auth-success" class="auth-alert success hidden"></div>
-      <form id="member-auth-form" class="auth-form">
-        <input id="auth-username" type="text" placeholder="用户名或邮箱" required />
-        <input id="auth-email" type="email" placeholder="邮箱（用于接收验证码）" class="hidden" />
+      <form id="member-auth-form" class="auth-form" novalidate>
+        <input id="auth-username" type="text" placeholder="用户名或邮箱" autocomplete="username" />
+        <input id="auth-email" type="text" inputmode="email" placeholder="邮箱（选填）" autocomplete="email" class="hidden" />
         <div id="auth-code-row" class="code-row hidden">
-          <input id="auth-email-code" type="text" maxlength="6" placeholder="6 位邮箱验证码（开启验证时必填）" />
+          <input id="auth-email-code" type="text" maxlength="6" placeholder="6 位邮箱验证码" />
           <button type="button" id="send-code-btn" class="code-btn">获取验证码</button>
         </div>
         <input id="auth-invite" type="text" placeholder="好友邀请码（选填）" class="hidden" />
-        <input id="auth-password" type="password" placeholder="密码（至少 6 位）" required />
+        <input id="auth-password" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password" />
         <button type="submit" id="auth-submit-btn" class="cta-btn full">立即登录</button>
       </form>
     </div>
@@ -183,6 +188,9 @@
       let mode = 'login';
       let codeCooldown = 0;
       let codeTimer = null;
+      let submitting = false;
+      let authCfg = { allow_register: true, smtp_enabled: false, email_verify_required: false };
+      let cfgLoaded = false;
 
       const modal = document.getElementById('member-auth-modal');
       const errEl = document.getElementById('auth-error');
@@ -210,59 +218,93 @@
         okEl.classList.add('hidden');
       }
 
-      function setMode(m) {
-        mode = m;
+      function showErr(msg) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+
+      async function loadAuthConfig() {
+        if (cfgLoaded) return authCfg;
+        try {
+          const r = await fetch('/api/v1/auth/config');
+          if (r.ok) {
+            const j = await r.json();
+            if (j && j.data) {
+              authCfg = { ...authCfg, ...j.data };
+              cfgLoaded = true;
+            }
+          }
+        } catch {}
+        return authCfg;
+      }
+
+      function applyModeUI() {
         clearAlerts();
         [tabLogin, tabReg, tabReset].forEach((b) => b.classList.remove('active'));
-        if (m === 'register') {
+        submitBtn.disabled = false;
+        if (mode === 'register') {
           titleEl.textContent = '注册会员';
           userInput.classList.remove('hidden');
-          userInput.required = true;
-          userInput.placeholder = '用户名（至少 3 位）';
+          userInput.placeholder = '用户名（2~32 位，支持中文/字母/数字）';
           emailInput.classList.remove('hidden');
-          emailInput.required = false;
-          emailInput.placeholder = '邮箱（选填，若开启邮箱验证则必填）';
-          codeRow.classList.remove('hidden');
-          codeInput.required = false;
-          codeInput.placeholder = '6 位邮箱验证码（选填）';
+          emailInput.placeholder = authCfg.email_verify_required ? '邮箱（必填，用于接收验证码）' : '邮箱（选填，留空自动分配）';
+          if (authCfg.email_verify_required) {
+            codeRow.classList.remove('hidden');
+            codeInput.placeholder = '6 位邮箱验证码（必填）';
+          } else {
+            codeRow.classList.add('hidden');
+          }
           inviteInput.classList.remove('hidden');
           if (!inviteInput.value) inviteInput.value = localStorage.getItem('openvod_ref_code') || '';
           pwdInput.placeholder = '设置登录密码（至少 6 位）';
+          pwdInput.autocomplete = 'new-password';
           submitBtn.textContent = '立即注册';
           tabReg.classList.add('active');
-        } else if (m === 'reset') {
+          if (!authCfg.allow_register) {
+            showErr('站点当前已暂时关闭新会员注册');
+            submitBtn.disabled = true;
+          }
+        } else if (mode === 'reset') {
           titleEl.textContent = '邮箱找回密码';
           userInput.classList.add('hidden');
-          userInput.required = false;
           emailInput.classList.remove('hidden');
-          emailInput.required = true;
           emailInput.placeholder = '输入注册时绑定的邮箱';
           codeRow.classList.remove('hidden');
-          codeInput.required = true;
           codeInput.placeholder = '输入 6 位邮箱验证码';
           inviteInput.classList.add('hidden');
           pwdInput.placeholder = '设置新密码（至少 6 位）';
+          pwdInput.autocomplete = 'new-password';
           submitBtn.textContent = '重置密码';
           tabReset.classList.add('active');
+          if (!authCfg.smtp_enabled) {
+            showErr('站长尚未开启 SMTP 邮件服务，暂不支持在线邮件重置密码，请联系站点管理员处理');
+            submitBtn.disabled = true;
+          }
         } else {
           titleEl.textContent = '会员登录';
           userInput.classList.remove('hidden');
-          userInput.required = true;
           userInput.placeholder = '用户名或邮箱';
           emailInput.classList.add('hidden');
-          emailInput.required = false;
           codeRow.classList.add('hidden');
-          codeInput.required = false;
           inviteInput.classList.add('hidden');
           pwdInput.placeholder = '密码（至少 6 位）';
+          pwdInput.autocomplete = 'current-password';
           submitBtn.textContent = '立即登录';
           tabLogin.classList.add('active');
         }
       }
 
-      function openModal(initialMode) {
-        setMode(initialMode || 'login');
+      function setMode(m) {
+        mode = m;
+        applyModeUI();
+      }
+
+      async function openModal(initialMode) {
+        mode = initialMode || 'login';
+        applyModeUI();
         modal.classList.remove('hidden');
+        await loadAuthConfig();
+        applyModeUI();
       }
 
       function closeModal() {
@@ -345,12 +387,32 @@
 
       document.getElementById('member-auth-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (submitting) return;
         clearAlerts();
         const username = userInput.value.trim();
         const email = emailInput.value.trim();
         const email_code = codeInput.value.trim();
         const invite_code = inviteInput.value.trim();
         const password = pwdInput.value;
+
+        if (mode === 'reset') {
+          if (!email || !email.includes('@')) return showErr('请输入有效的绑定邮箱');
+          if (!email_code) return showErr('请输入 6 位邮箱验证码');
+          if (password.length < 6) return showErr('新密码长度至少 6 位');
+        } else if (mode === 'register') {
+          if (username.length < 2) return showErr('用户名长度至少 2 个字符');
+          if (email && !email.includes('@')) return showErr('邮箱格式不正确，可留空自动生成');
+          if (authCfg.email_verify_required && (!email || !email_code)) return showErr('请输入邮箱并填写 6 位验证码');
+          if (password.length < 6) return showErr('密码长度至少 6 位');
+        } else {
+          if (!username) return showErr('请输入用户名或邮箱');
+          if (!password) return showErr('请输入登录密码');
+        }
+
+        submitting = true;
+        const prevLabel = submitBtn.textContent;
+        submitBtn.disabled = true;
+        submitBtn.textContent = mode === 'register' ? '注册中...' : mode === 'reset' ? '重置中...' : '登录中...';
         try {
           if (mode === 'reset') {
             const r = await fetch('/api/v1/auth/reset-password', {
@@ -383,8 +445,11 @@
           await renderNavUser();
           window.dispatchEvent(new CustomEvent('openvod:auth-changed'));
         } catch (err) {
-          errEl.textContent = err.message || '请求失败';
-          errEl.classList.remove('hidden');
+          showErr(err.message || '请求失败，请稍后重试');
+        } finally {
+          submitting = false;
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevLabel;
         }
       });
 
@@ -431,6 +496,7 @@
       return { getToken, setToken, openModal, renderNavUser };
     })();
   </script>
+  {% if site_config and site_config.FooterCode %}{{ site_config.FooterCode|safe }}{% endif %}
   {% block scripts %}{% endblock %}
 </body>
 </html>
