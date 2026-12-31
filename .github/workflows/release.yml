@@ -59,6 +59,55 @@ jobs:
             dist/SHA256SUMS.txt
           generate_release_notes: true
 
+  android-apk:
+    name: Build & Attach Native Flutter Android APK
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.29.3"
+          channel: "stable"
+          cache: true
+
+      - name: Bootstrap & Configure Flutter Android App
+        working-directory: apps/mobile
+        env:
+          APP_NAME: "光影点播"
+        run: |
+          flutter create --platforms=android --project-name openvod_mobile --org com.lumavod .
+          rm -f test/widget_test.dart
+          python3 scripts/configure_android.py
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build Release APK & Attach to GitHub Release
+        working-directory: apps/mobile
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          flutter build apk --release \
+            --dart-define=API_BASE_URL="https://lumavod.com" \
+            --dart-define=APP_NAME="光影点播" \
+            --dart-define=APP_VERSION="$VER"
+          mkdir -p out
+          cp build/app/outputs/flutter-apk/app-release.apk "out/openvod-android-${GITHUB_REF_NAME}.apk"
+          (cd out && sha256sum *.apk > APK_SHA256SUMS.txt)
+
+      - name: Attach Android APK to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            apps/mobile/out/*.apk
+            apps/mobile/out/APK_SHA256SUMS.txt
+
   docker:
     name: Build & Push Multi-Arch Image to GHCR
     runs-on: ubuntu-latest

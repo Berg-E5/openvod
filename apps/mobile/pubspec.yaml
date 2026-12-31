@@ -1,0 +1,27 @@
+name: openvod_mobile
+description: OpenVOD CMS Official Native Flutter Cinema App (Android / iOS / Android TV)
+publish_to: 'none'
+version: 2.2.0+220
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  dio: ^5.7.0
+  video_player: ^2.9.2
+  wakelock_plus: ^1.2.8
+  webview_flutter: ^4.10.0
+  cached_network_image: ^3.4.1
+  shared_preferences: ^2.3.3
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

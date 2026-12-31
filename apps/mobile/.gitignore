@@ -1,0 +1,14 @@
+.dart_tool/
+.packages
+build/
+out/
+.flutter-plugins
+.flutter-plugins-dependencies
+android/
+ios/
+macos/
+linux/
+windows/
+web/
+*.iml
+.idea/
