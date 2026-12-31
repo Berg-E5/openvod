@@ -274,8 +274,7 @@
     if (art) { try { art.destroy(); } catch {} art = null; }
     if (nativeHls) { try { nativeHls.destroy(); } catch {} nativeHls = null; }
 
-    // Graceful native <video> fallback when external Artplayer CDN is unreachable
-    if (!window.Artplayer) {
+    function mountNativeVideo() {
       const box = document.getElementById('openvod-player');
       box.innerHTML = '<video id="ov-native-video" controls playsinline style="width:100%;height:100%;background:#000"></video>';
       const vid = document.getElementById('ov-native-video');
@@ -292,6 +291,11 @@
       } else {
         showPlayerNotice('当前浏览器暂不支持直连 HLS，可尝试切换网页内嵌播放', pb.url);
       }
+    }
+
+    // Graceful native <video> fallback when external Artplayer CDN is unreachable
+    if (!window.Artplayer) {
+      mountNativeVideo();
       return;
     }
 
@@ -304,7 +308,7 @@
     const firstSub = subtitleTracks[0];
     const streamType = pb.mode === 'mp4' ? 'mp4' : 'm3u8';
 
-    art = new Artplayer({
+    const artOpts = {
       container: '#openvod-player',
       url: pb.url,
       type: streamType,
@@ -314,7 +318,6 @@
       setting: true,
       playbackRate: true,
       aspectRatio: true,
-      subtitle: firstSub ? { url: firstSub.url, type: 'vtt', style: { color: '#fff', fontSize: '20px' } } : undefined,
       plugins,
       customType: {
         m3u8: function (video, url, instance) {
@@ -351,7 +354,17 @@
           }
         }
       }
-    });
+    };
+    if (firstSub && firstSub.url) {
+      artOpts.subtitle = { url: firstSub.url, type: 'vtt', style: { color: '#fff', fontSize: '20px' } };
+    }
+    try {
+      art = new Artplayer(artOpts);
+    } catch (e) {
+      console.error('Artplayer init error, falling back to native video:', e);
+      mountNativeVideo();
+      return;
+    }
 
     const skipBtn = document.getElementById('skip-intro-btn');
     if (pb.intro_end_sec > 0) {

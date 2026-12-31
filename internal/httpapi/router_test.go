@@ -118,8 +118,8 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	}
 	body, _ := io.ReadAll(gz)
 	_ = gz.Close()
-	if !bytes.Contains(body, []byte(`"2.0.1"`)) {
-		t.Fatalf("expected version 2.0.1 in health body: %s", string(body))
+	if !bytes.Contains(body, []byte(`"2.0.2"`)) {
+		t.Fatalf("expected version 2.0.2 in health body: %s", string(body))
 	}
 
 	// 2. Hot public cache MISS -> HIT -> admin write auto-invalidation -> MISS
@@ -188,7 +188,7 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 		t.Fatalf("super_admin json backup failed %d: %s", rrBak.Code, rrBak.Body.String())
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "2.0.1" {
+	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "2.0.2" {
 		t.Fatalf("invalid backup json: err=%v version=%v", err, parsed["version"])
 	}
 

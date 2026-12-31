@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.0.2 (2026-12-31) — 修复 Artplayer v5 无字幕时初始化崩溃热修复版
+
+- **修复全部 5 套官方主题播放页 Artplayer v5 初始化异常 (`themes/*/pages/play.html`)**：无外挂字幕时不再向 `new Artplayer(opts)` 传入 `subtitle: undefined`（解决 Artplayer v5 严格参数校验抛出 `[Type Error]: 'option.subtitle' require 'object' type, but got 'undefined'` 导致所有 `.m3u8` 影片黑屏无法加载的致命问题），同时外层增加 `try/catch` 自动降级原生 `<video> + hls.js` 播放兜底。
+
+---
+
 ## v2.0.1 (2026-12-31) — 采集片源智能识别播放模式与多 CDN 容灾热修复版
 
 彻底修复部分 MacCMS 资源站非 `.m3u8` 网页分享线路（如 `ruyi` `/share/...`、`jlplayer` `/s/...`）无法播放及解析器被忽略的问题：
