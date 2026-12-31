@@ -276,6 +276,53 @@ func mountAdminEcosystemRoutes(adm chi.Router, deps Dependencies, audit auditFun
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"settings": deps.Theme.Settings()})
 	})
+	adm.With(deps.Identity.RequireSuperAdmin).Get("/themes/{id}/files", func(w http.ResponseWriter, r *http.Request) {
+		if deps.Theme == nil {
+			writeError(w, http.StatusBadRequest, 40001, "SSR theme engine is disabled")
+			return
+		}
+		files, err := deps.Theme.ListThemeFiles(chi.URLParam(r, "id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": files})
+	})
+	adm.With(deps.Identity.RequireSuperAdmin).Get("/themes/{id}/file", func(w http.ResponseWriter, r *http.Request) {
+		if deps.Theme == nil {
+			writeError(w, http.StatusBadRequest, 40001, "SSR theme engine is disabled")
+			return
+		}
+		themeID := chi.URLParam(r, "id")
+		relPath := r.URL.Query().Get("path")
+		content, err := deps.Theme.ReadThemeFile(themeID, relPath)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"path": relPath, "content": content})
+	})
+	adm.With(deps.Identity.RequireSuperAdmin).Put("/themes/{id}/file", func(w http.ResponseWriter, r *http.Request) {
+		if deps.Theme == nil {
+			writeError(w, http.StatusBadRequest, 40001, "SSR theme engine is disabled")
+			return
+		}
+		themeID := chi.URLParam(r, "id")
+		var body struct {
+			Path    string `json:"path"`
+			Content string `json:"content"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		if err := deps.Theme.WriteThemeFile(themeID, body.Path, body.Content); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		audit(r, "theme.edit_file", themeID+"/"+body.Path, fmt.Sprintf("bytes=%d", len(body.Content)))
+		writeJSON(w, http.StatusOK, map[string]any{"saved": true, "path": body.Path})
+	})
 
 	// Goja Plugins Lifecycle & Official Plugin Store (v1.1)
 	adm.Get("/store/plugins", func(w http.ResponseWriter, r *http.Request) {

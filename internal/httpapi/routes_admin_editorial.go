@@ -7,6 +7,7 @@ import (
 	"github.com/Berg-E5/openvod/internal/infra/cache"
 	"github.com/Berg-E5/openvod/internal/infra/database"
 	"github.com/Berg-E5/openvod/internal/infra/mailer"
+	"github.com/Berg-E5/openvod/internal/modules/catalog"
 	"github.com/Berg-E5/openvod/internal/modules/community"
 	"github.com/Berg-E5/openvod/internal/modules/identity"
 	"github.com/Berg-E5/openvod/internal/modules/seo"
@@ -158,6 +159,42 @@ func mountAdminEditorialAndOpsRoutes(adm chi.Router, deps Dependencies, audit au
 		}
 		_ = deps.Community.DeleteFriendLink(r.Context(), id)
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+	})
+
+	adm.Get("/site/config", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name))
+	})
+	adm.With(deps.Identity.RequireSuperAdmin).Put("/site/config", func(w http.ResponseWriter, r *http.Request) {
+		var cfg community.SiteConfig
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		if err := deps.Community.SaveSiteConfig(r.Context(), cfg); err != nil {
+			writeError(w, http.StatusInternalServerError, 50001, err.Error())
+			return
+		}
+		if cfg.SiteName != "" {
+			deps.Config.App.Name = cfg.SiteName
+		}
+		audit(r, "site.config.update", cfg.SiteName, cfg.SiteURL)
+		writeJSON(w, http.StatusOK, deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name))
+	})
+	adm.With(deps.Identity.RequireSuperAdmin).Post("/ops/data-replace", func(w http.ResponseWriter, r *http.Request) {
+		var req catalog.DataReplaceRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		res, err := deps.Catalog.DataReplace(r.Context(), req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		if !req.DryRun {
+			audit(r, "ops.data_replace", res.Table+"."+res.Field, fmt.Sprintf("updated=%d", res.Updated))
+		}
+		writeJSON(w, http.StatusOK, res)
 	})
 
 	adm.Get("/site/popup", func(w http.ResponseWriter, r *http.Request) {
@@ -456,7 +493,7 @@ func mountAdminEditorialAndOpsRoutes(adm chi.Router, deps Dependencies, audit au
 			_, _ = w.Write(raw)
 			return
 		}
-		raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "1.8.0")
+		raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "2.0.0")
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, 50001, err.Error())
 			return

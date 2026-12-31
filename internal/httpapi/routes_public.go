@@ -31,7 +31,8 @@ func mountPublicRoutes(api chi.Router, deps Dependencies, ugcRateLimit func(http
 				return
 			}
 			deps.Metrics.IncCacheMiss()
-			view, err := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
+			siteCfg := deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name)
+			view, err := deps.Catalog.Bootstrap(r.Context(), siteCfg.SiteName)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, 50001, err.Error())
 				return
@@ -40,12 +41,13 @@ func mountPublicRoutes(api chi.Router, deps Dependencies, ugcRateLimit func(http
 			raw, _ := json.Marshal(envelope{
 				Code: 0, Message: "ok",
 				Data: map[string]any{
-					"site_name":  view.SiteName,
-					"categories": view.Categories,
-					"theme":      view.Theme,
-					"ads":        deps.Commerce.ActiveAdMap(r.Context()),
-					"links":      links,
-					"popup":      deps.Community.GetSitePopup(r.Context()),
+					"site_name":   siteCfg.SiteName,
+					"site_config": siteCfg,
+					"categories":  view.Categories,
+					"theme":       view.Theme,
+					"ads":         deps.Commerce.ActiveAdMap(r.Context()),
+					"links":       links,
+					"popup":       deps.Community.GetSitePopup(r.Context()),
 				},
 			})
 			cache.SetVersioned(r.Context(), deps.Cache, "api:bootstrap", string(raw), 60*time.Second)

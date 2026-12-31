@@ -267,6 +267,7 @@ func main() {
 		Config:          cfg,
 		DB:              db,
 		Cache:           cacheStore,
+		Storage:         store,
 		Search:          searchEngine,
 		Signer:          signer,
 		Identity:        identitySvc,
@@ -296,7 +297,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("OpenVOD CMS v1.8.0 server listening",
+		logger.Info("OpenVOD CMS v2.0.0 server listening",
 			"addr", cfg.App.ListenAddr,
 			"db", cfg.Database.Driver,
 			"cache", cacheStore.Mode(),

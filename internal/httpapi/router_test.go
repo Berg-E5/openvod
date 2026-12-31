@@ -6,8 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/Berg-E5/openvod/internal/infra/cache"
 	"github.com/Berg-E5/openvod/internal/infra/database"
 	"github.com/Berg-E5/openvod/internal/infra/security"
+	"github.com/Berg-E5/openvod/internal/infra/storage"
 	"github.com/Berg-E5/openvod/internal/modules/catalog"
 	"github.com/Berg-E5/openvod/internal/modules/collector"
 	"github.com/Berg-E5/openvod/internal/modules/commerce"
@@ -23,6 +27,7 @@ import (
 	"github.com/Berg-E5/openvod/internal/modules/identity"
 	"github.com/Berg-E5/openvod/internal/modules/playback"
 	"github.com/Berg-E5/openvod/internal/plugin"
+	"github.com/Berg-E5/openvod/internal/theme"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -61,10 +66,25 @@ func setupTestRouter(t *testing.T) (http.Handler, *identity.Service, *gorm.DB) {
 	pbSvc := playback.NewService(db, nil, signer, nil)
 	pm := plugin.NewManager("", db, nil)
 
+	tmpMedia := t.TempDir()
+	store, err := storage.NewDriver(config.StorageConfig{Driver: "local", LocalDir: tmpMedia, PublicBaseURL: "/media"})
+	if err != nil {
+		t.Fatalf("storage: %v", err)
+	}
+	tmpThemes := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(tmpThemes, "default", "pages"), 0o755)
+	_ = os.WriteFile(filepath.Join(tmpThemes, "default", "theme.json"), []byte(`{"id":"default","name":"Default","version":"2.0.0","engine":"pongo2","author":"test"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(tmpThemes, "default", "pages", "home.html"), []byte(`<h1>{{ site_config.SiteName }}</h1>`), 0o644)
+	themeEng, err := theme.NewEngine(tmpThemes, "default")
+	if err != nil {
+		t.Fatalf("theme engine: %v", err)
+	}
+
 	h := NewRouter(Dependencies{
 		Config:    cfg,
 		DB:        db,
 		Cache:     mem,
+		Storage:   store,
 		Signer:    signer,
 		Identity:  idSvc,
 		Catalog:   catSvc,
@@ -72,6 +92,7 @@ func setupTestRouter(t *testing.T) (http.Handler, *identity.Service, *gorm.DB) {
 		Collector: collSvc,
 		Community: commSvc,
 		Commerce:  cmrcSvc,
+		Theme:     themeEng,
 		Plugins:   pm,
 	})
 	return h, idSvc, db
@@ -97,8 +118,8 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	}
 	body, _ := io.ReadAll(gz)
 	_ = gz.Close()
-	if !bytes.Contains(body, []byte(`"1.8.0"`)) {
-		t.Fatalf("expected version 1.8.0 in health body: %s", string(body))
+	if !bytes.Contains(body, []byte(`"2.0.0"`)) {
+		t.Fatalf("expected version 2.0.0 in health body: %s", string(body))
 	}
 
 	// 2. Hot public cache MISS -> HIT -> admin write auto-invalidation -> MISS
@@ -167,7 +188,7 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 		t.Fatalf("super_admin json backup failed %d: %s", rrBak.Code, rrBak.Body.String())
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "1.8.0" {
+	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "2.0.0" {
 		t.Fatalf("invalid backup json: err=%v version=%v", err, parsed["version"])
 	}
 
@@ -214,4 +235,139 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 
 	// Keep unused domain import check quiet if needed
 	var _ domain.Category
+}
+
+func TestV2AdminFeaturesAndAuthFlow(t *testing.T) {
+	h, idSvc, db := setupTestRouter(t)
+	superLogin, err := idSvc.Login(context.Background(), identity.LoginRequest{Identifier: "ADMIN", Password: "openvod123"}, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("case-insensitive admin login failed: %v", err)
+	}
+	authHdr := "Bearer " + superLogin.AccessToken
+
+	// 1. Auth config + member case-insensitive register & login
+	rrCfg := httptest.NewRecorder()
+	h.ServeHTTP(rrCfg, httptest.NewRequest(http.MethodGet, "/api/v1/auth/config", nil))
+	if rrCfg.Code != http.StatusOK || !bytes.Contains(rrCfg.Body.Bytes(), []byte(`"allow_register":true`)) {
+		t.Fatalf("auth config failed %d: %s", rrCfg.Code, rrCfg.Body.String())
+	}
+
+	rrReg := httptest.NewRecorder()
+	reqReg := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"AliceTest","email":"Alice@Example.COM","password":"password123"}`))
+	reqReg.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rrReg, reqReg)
+	if rrReg.Code != http.StatusCreated {
+		t.Fatalf("register failed %d: %s", rrReg.Code, rrReg.Body.String())
+	}
+	// Duplicate username gives clean error
+	rrDup := httptest.NewRecorder()
+	reqDup := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewBufferString(`{"username":"alicetest","password":"password123"}`))
+	reqDup.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rrDup, reqDup)
+	if rrDup.Code != http.StatusBadRequest || !bytes.Contains(rrDup.Body.Bytes(), []byte("已被占用")) {
+		t.Fatalf("expected friendly duplicate error, got %d: %s", rrDup.Code, rrDup.Body.String())
+	}
+	// Login by lowercased email
+	rrLogin := httptest.NewRecorder()
+	reqLogin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"identifier":"alice@example.com","password":"password123"}`))
+	reqLogin.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rrLogin, reqLogin)
+	if rrLogin.Code != http.StatusOK {
+		t.Fatalf("case-insensitive email login failed %d: %s", rrLogin.Code, rrLogin.Body.String())
+	}
+
+	// 2. Global Site Config
+	reqSitePut := httptest.NewRequest(http.MethodPut, "/api/v1/admin/site/config", bytes.NewBufferString(`{"site_name":"LumaVOD 影院","icp_no":"沪ICP备000001号","footer_code":"<script>/*stat*/</script>"}`))
+	reqSitePut.Header.Set("Authorization", authHdr)
+	reqSitePut.Header.Set("Content-Type", "application/json")
+	rrSitePut := httptest.NewRecorder()
+	h.ServeHTTP(rrSitePut, reqSitePut)
+	if rrSitePut.Code != http.StatusOK || !bytes.Contains(rrSitePut.Body.Bytes(), []byte("LumaVOD 影院")) {
+		t.Fatalf("site config save failed %d: %s", rrSitePut.Code, rrSitePut.Body.String())
+	}
+
+	// 3. Image Upload
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	fw, _ := mw.CreateFormFile("file", "poster.png")
+	_, _ = fw.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	_ = mw.Close()
+	reqImg := httptest.NewRequest(http.MethodPost, "/api/v1/admin/upload/image", &mpBuf)
+	reqImg.Header.Set("Authorization", authHdr)
+	reqImg.Header.Set("Content-Type", mw.FormDataContentType())
+	rrImg := httptest.NewRecorder()
+	h.ServeHTTP(rrImg, reqImg)
+	if rrImg.Code != http.StatusCreated || !bytes.Contains(rrImg.Body.Bytes(), []byte("/media/images/")) {
+		t.Fatalf("image upload failed %d: %s", rrImg.Code, rrImg.Body.String())
+	}
+
+	// 4. Data Replace dry-run + execute
+	reqDRDry := httptest.NewRequest(http.MethodPost, "/api/v1/admin/ops/data-replace", bytes.NewBufferString(`{"table":"videos","field":"poster_url","search":"peach.blender.org","replace":"cdn.lumavod.com","dry_run":true}`))
+	reqDRDry.Header.Set("Authorization", authHdr)
+	reqDRDry.Header.Set("Content-Type", "application/json")
+	rrDRDry := httptest.NewRecorder()
+	h.ServeHTTP(rrDRDry, reqDRDry)
+	if rrDRDry.Code != http.StatusOK || !bytes.Contains(rrDRDry.Body.Bytes(), []byte(`"matched":1`)) {
+		t.Fatalf("data replace dry-run failed %d: %s", rrDRDry.Code, rrDRDry.Body.String())
+	}
+	reqDRExec := httptest.NewRequest(http.MethodPost, "/api/v1/admin/ops/data-replace", bytes.NewBufferString(`{"table":"videos","field":"poster_url","search":"peach.blender.org","replace":"cdn.lumavod.com","dry_run":false}`))
+	reqDRExec.Header.Set("Authorization", authHdr)
+	reqDRExec.Header.Set("Content-Type", "application/json")
+	rrDRExec := httptest.NewRecorder()
+	h.ServeHTTP(rrDRExec, reqDRExec)
+	if rrDRExec.Code != http.StatusOK || !bytes.Contains(rrDRExec.Body.Bytes(), []byte(`"updated":1`)) {
+		t.Fatalf("data replace exec failed %d: %s", rrDRExec.Code, rrDRExec.Body.String())
+	}
+
+	// 5. Video Recycle Bin: soft delete -> appears in recycle=1 -> restore -> back in normal list
+	var vid domain.Video
+	if err := db.First(&vid).Error; err != nil {
+		t.Fatalf("seed video missing: %v", err)
+	}
+	reqDel := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/videos/1", nil)
+	reqDel.Header.Set("Authorization", authHdr)
+	rrDel := httptest.NewRecorder()
+	h.ServeHTTP(rrDel, reqDel)
+	if rrDel.Code != http.StatusOK {
+		t.Fatalf("soft delete failed %d", rrDel.Code)
+	}
+	reqRec := httptest.NewRequest(http.MethodGet, "/api/v1/admin/videos?recycle=1", nil)
+	reqRec.Header.Set("Authorization", authHdr)
+	rrRec := httptest.NewRecorder()
+	h.ServeHTTP(rrRec, reqRec)
+	if rrRec.Code != http.StatusOK || !bytes.Contains(rrRec.Body.Bytes(), []byte(`"recycle_count":1`)) {
+		t.Fatalf("recycle list failed %d: %s", rrRec.Code, rrRec.Body.String())
+	}
+	reqRes := httptest.NewRequest(http.MethodPost, "/api/v1/admin/videos/restore", bytes.NewBufferString(`{"ids":[1]}`))
+	reqRes.Header.Set("Authorization", authHdr)
+	reqRes.Header.Set("Content-Type", "application/json")
+	rrRes := httptest.NewRecorder()
+	h.ServeHTTP(rrRes, reqRes)
+	if rrRes.Code != http.StatusOK || !bytes.Contains(rrRes.Body.Bytes(), []byte(`"restored":1`)) {
+		t.Fatalf("restore failed %d: %s", rrRes.Code, rrRes.Body.String())
+	}
+
+	// 6. Online Theme Template File Editor + path-traversal rejection
+	reqFiles := httptest.NewRequest(http.MethodGet, "/api/v1/admin/themes/default/files", nil)
+	reqFiles.Header.Set("Authorization", authHdr)
+	rrFiles := httptest.NewRecorder()
+	h.ServeHTTP(rrFiles, reqFiles)
+	if rrFiles.Code != http.StatusOK || !bytes.Contains(rrFiles.Body.Bytes(), []byte("pages/home.html")) {
+		t.Fatalf("theme files failed %d: %s", rrFiles.Code, rrFiles.Body.String())
+	}
+	reqTrav := httptest.NewRequest(http.MethodGet, "/api/v1/admin/themes/default/file?path=../../go.mod", nil)
+	reqTrav.Header.Set("Authorization", authHdr)
+	rrTrav := httptest.NewRecorder()
+	h.ServeHTTP(rrTrav, reqTrav)
+	if rrTrav.Code != http.StatusBadRequest {
+		t.Fatalf("expected path traversal blocked (400), got %d", rrTrav.Code)
+	}
+	reqSaveTpl := httptest.NewRequest(http.MethodPut, "/api/v1/admin/themes/default/file", bytes.NewBufferString(`{"path":"pages/home.html","content":"<h1>Updated V2</h1>"}`))
+	reqSaveTpl.Header.Set("Authorization", authHdr)
+	reqSaveTpl.Header.Set("Content-Type", "application/json")
+	rrSaveTpl := httptest.NewRecorder()
+	h.ServeHTTP(rrSaveTpl, reqSaveTpl)
+	if rrSaveTpl.Code != http.StatusOK {
+		t.Fatalf("theme save failed %d: %s", rrSaveTpl.Code, rrSaveTpl.Body.String())
+	}
 }

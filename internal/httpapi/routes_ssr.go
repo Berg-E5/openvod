@@ -50,7 +50,8 @@ func mountSystemAndSSRRoutes(r chi.Router, deps Dependencies) {
 	})
 
 	r.Get("/manifest.json", func(w http.ResponseWriter, r *http.Request) {
-		name := deps.Config.App.Name
+		siteCfg := deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name)
+		name := siteCfg.SiteName
 		if name == "" {
 			name = "OpenVOD"
 		}
@@ -177,10 +178,12 @@ self.addEventListener('fetch',e=>{
 		}
 
 		ssrGlobals := func(r *http.Request, extra map[string]any) map[string]any {
-			boot, _ := deps.Catalog.Bootstrap(r.Context(), deps.Config.App.Name)
+			siteCfg := deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name)
+			boot, _ := deps.Catalog.Bootstrap(r.Context(), siteCfg.SiteName)
 			links, _ := deps.Community.ListFriendLinks(r.Context(), true)
 			data := map[string]any{
 				"site":         boot,
+				"site_config":  siteCfg,
 				"ads":          deps.Commerce.ActiveAdMap(r.Context()),
 				"friend_links": links,
 				"site_popup":   deps.Community.GetSitePopup(r.Context()),

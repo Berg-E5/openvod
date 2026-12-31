@@ -7,6 +7,7 @@ import (
 	"github.com/Berg-E5/openvod/internal/infra/mailer"
 	"github.com/Berg-E5/openvod/internal/infra/metrics"
 	"github.com/Berg-E5/openvod/internal/infra/security"
+	"github.com/Berg-E5/openvod/internal/infra/storage"
 	"github.com/Berg-E5/openvod/internal/modules/catalog"
 	"github.com/Berg-E5/openvod/internal/modules/collector"
 	"github.com/Berg-E5/openvod/internal/modules/commerce"
@@ -38,6 +39,7 @@ type Dependencies struct {
 	Config          *config.Config
 	DB              *gorm.DB
 	Cache           cache.Store
+	Storage         storage.Driver
 	Search          search.Engine
 	Signer          *security.URLSigner
 	Identity        *identity.Service
@@ -199,7 +201,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"app":     deps.Config.App.Name,
-				"version": "1.8.0",
+				"version": "2.0.0",
 				"env":     deps.Config.App.Env,
 				"ssr":     deps.Config.App.EnableSSR,
 				"db":      deps.Config.Database.Driver,

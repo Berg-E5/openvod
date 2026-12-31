@@ -98,6 +98,10 @@ func (s *Service) DeleteCategory(ctx context.Context, id int64) error {
 type AdminVideoQuery struct {
 	CategoryID int64
 	Status     *int16
+	SourceID   int64  // -1 = no episodes, >0 = has episodes in this play source
+	PicFilter  string // empty | remote | local
+	Sort       string // updated | hits | hits_day | rating | id_desc
+	Recycle    bool
 	Keyword    string
 	Page       int
 	PageSize   int
@@ -111,26 +115,28 @@ func (s *Service) AdminListVideos(ctx context.Context, q AdminVideoQuery) (*Vide
 		q.PageSize = 20
 	}
 
-	tx := s.db.WithContext(ctx).Model(&domain.Video{})
-	if q.CategoryID > 0 {
-		tx = tx.Where("category_id = ?", q.CategoryID)
-	}
-	if q.Status != nil {
-		tx = tx.Where("status = ?", *q.Status)
-	}
-	if kw := strings.TrimSpace(q.Keyword); kw != "" {
-		like := "%" + kw + "%"
-		tx = tx.Where("title LIKE ? OR sub_title LIKE ? OR slug LIKE ?", like, like, like)
-	}
+	tx := s.applyAdminVideoFilters(s.db.WithContext(ctx).Model(&domain.Video{}), q)
 
 	var total int64
 	if err := tx.Count(&total).Error; err != nil {
 		return nil, err
 	}
 
+	orderClause := "videos.updated_at DESC, videos.id DESC"
+	switch strings.ToLower(strings.TrimSpace(q.Sort)) {
+	case "hits":
+		orderClause = "videos.hits_total DESC, videos.id DESC"
+	case "hits_day":
+		orderClause = "videos.hits_day DESC, videos.hits_total DESC, videos.id DESC"
+	case "rating":
+		orderClause = "videos.rating DESC, videos.id DESC"
+	case "id_desc":
+		orderClause = "videos.id DESC"
+	}
+
 	var items []domain.Video
 	if err := tx.Preload("Category").
-		Order("updated_at DESC, id DESC").
+		Order(orderClause).
 		Offset((q.Page - 1) * q.PageSize).
 		Limit(q.PageSize).
 		Find(&items).Error; err != nil {

@@ -164,12 +164,14 @@ func mountAdminCatalogRoutes(adm chi.Router, deps Dependencies, audit auditFunc)
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 	})
 
-	// Videos, Episodes & Subtitle Upload
+	// Videos, Episodes, Recycle Bin & Subtitle Upload
 	adm.Get("/videos", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		catID, _ := strconv.ParseInt(q.Get("category_id"), 10, 64)
+		srcID, _ := strconv.ParseInt(q.Get("source_id"), 10, 64)
 		page, _ := strconv.Atoi(q.Get("page"))
 		pageSize, _ := strconv.Atoi(q.Get("page_size"))
+		recycle := q.Get("recycle") == "1" || q.Get("recycle") == "true"
 		var statusPtr *int16
 		if st := q.Get("status"); st != "" {
 			if v, err := strconv.Atoi(st); err == nil {
@@ -180,6 +182,10 @@ func mountAdminCatalogRoutes(adm chi.Router, deps Dependencies, audit auditFunc)
 		res, err := deps.Catalog.AdminListVideos(r.Context(), catalog.AdminVideoQuery{
 			CategoryID: catID,
 			Status:     statusPtr,
+			SourceID:   srcID,
+			PicFilter:  q.Get("pic"),
+			Sort:       q.Get("sort"),
+			Recycle:    recycle,
 			Keyword:    q.Get("q"),
 			Page:       page,
 			PageSize:   pageSize,
@@ -188,7 +194,11 @@ func mountAdminCatalogRoutes(adm chi.Router, deps Dependencies, audit auditFunc)
 			writeError(w, http.StatusInternalServerError, 50001, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, res)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":         res.Items,
+			"pagination":    res.Pagination,
+			"recycle_count": deps.Catalog.RecycleBinCount(r.Context()),
+		})
 	})
 	adm.Post("/videos", func(w http.ResponseWriter, r *http.Request) {
 		var v domain.Video
@@ -299,6 +309,55 @@ func mountAdminCatalogRoutes(adm chi.Router, deps Dependencies, audit auditFunc)
 		}
 		audit(r, "video.batch."+req.Action, fmt.Sprintf("count=%d", len(req.IDs)), fmt.Sprintf("affected=%d", affected))
 		writeJSON(w, http.StatusOK, map[string]any{"affected": affected})
+	})
+	adm.Post("/videos/restore", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			IDs []int64 `json:"ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		restored, err := deps.Catalog.RestoreVideos(r.Context(), req.IDs)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		audit(r, "video.restore", fmt.Sprintf("count=%d", len(req.IDs)), fmt.Sprintf("restored=%d", restored))
+		writeJSON(w, http.StatusOK, map[string]any{"restored": restored})
+	})
+	adm.Post("/videos/purge", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			IDs []int64 `json:"ids"`
+			All bool    `json:"all"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		purged, err := deps.Catalog.PurgeVideos(r.Context(), req.IDs, req.All)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		audit(r, "video.purge", fmt.Sprintf("all=%v", req.All), fmt.Sprintf("purged=%d", purged))
+		writeJSON(w, http.StatusOK, map[string]any{"purged": purged})
+	})
+	adm.Post("/videos/batch-by-filter", func(w http.ResponseWriter, r *http.Request) {
+		var req catalog.BatchByFilterRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		res, err := deps.Catalog.BatchUpdateVideosByFilter(r.Context(), req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		if !req.DryRun {
+			audit(r, "video.batch_filter."+req.Action, fmt.Sprintf("matched=%d", res.Matched), fmt.Sprintf("affected=%d", res.Affected))
+		}
+		writeJSON(w, http.StatusOK, res)
 	})
 	adm.Get("/videos/duplicates", func(w http.ResponseWriter, r *http.Request) {
 		groups, err := deps.Catalog.FindDuplicateVideos(r.Context(), 50)
@@ -467,5 +526,35 @@ func mountAdminCatalogRoutes(adm chi.Router, deps Dependencies, audit auditFunc)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+	})
+	adm.Post("/play-sources/batch", func(w http.ResponseWriter, r *http.Request) {
+		var req catalog.BatchPlaySourcesRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		affected, err := deps.Catalog.BatchPlaySources(r.Context(), req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		audit(r, "play_source.batch."+req.Action, fmt.Sprintf("count=%d", len(req.IDs)), fmt.Sprintf("affected=%d", affected))
+		writeJSON(w, http.StatusOK, map[string]any{"affected": affected})
+	})
+	adm.Put("/play-sources/sort", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Items []catalog.PlaySourceSortItem `json:"items"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		updated, err := deps.Catalog.SavePlaySourcesSort(r.Context(), body.Items)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		audit(r, "play_source.sort", fmt.Sprintf("updated=%d", updated), "")
+		writeJSON(w, http.StatusOK, map[string]any{"updated": updated})
 	})
 }

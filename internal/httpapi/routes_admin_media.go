@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/Berg-E5/openvod/internal/domain"
@@ -8,7 +11,9 @@ import (
 	"github.com/Berg-E5/openvod/internal/modules/identity"
 	"github.com/Berg-E5/openvod/internal/modules/media"
 	"github.com/go-chi/chi/v5"
+	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -174,16 +179,47 @@ func mountAdminMediaRoutes(adm chi.Router, deps Dependencies, audit auditFunc) {
 			return
 		}
 		var body struct {
-			Hours     int `json:"hours"`
-			StartPage int `json:"start_page"`
+			Hours        int    `json:"hours"`
+			StartPage    int    `json:"start_page"`
+			RemoteTypeID string `json:"remote_type_id"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		logRec, err := deps.CollectorRunner.StartAsyncWithPage(r.Context(), id, body.Hours, body.StartPage, "manual")
+		logRec, err := deps.CollectorRunner.StartAsyncWithCategory(r.Context(), id, body.Hours, body.StartPage, body.RemoteTypeID, "manual")
 		if err != nil {
 			writeError(w, http.StatusBadRequest, 40001, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusAccepted, logRec)
+	})
+	adm.Post("/collect/run-all", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Hours int `json:"hours"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Hours <= 0 {
+			body.Hours = 24
+		}
+		logs, err := deps.CollectorRunner.RunAllEnabled(r.Context(), body.Hours)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, 50001, err.Error())
+			return
+		}
+		audit(r, "collect.run_all", fmt.Sprintf("hours=%d", body.Hours), fmt.Sprintf("started=%d", len(logs)))
+		writeJSON(w, http.StatusAccepted, map[string]any{"started": len(logs), "logs": logs})
+	})
+	adm.Post("/collect/sources/{id}/sync-categories", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := parseIDParam(r, "id")
+		if !ok {
+			writeError(w, http.StatusBadRequest, 40001, "invalid source id")
+			return
+		}
+		rep, err := deps.CollectorRunner.SyncMissingCategoriesAndMap(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, 50001, "一键同步分类失败: "+err.Error())
+			return
+		}
+		audit(r, "collect.sync_categories", strconv.FormatInt(id, 10), fmt.Sprintf("created=%d mapped=%d", rep.CreatedCategories, rep.MappedCount))
+		writeJSON(w, http.StatusOK, rep)
 	})
 	adm.Get("/collect/rules", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, deps.Collector.LoadGlobalRules(r.Context()))
@@ -294,6 +330,59 @@ func mountAdminMediaRoutes(adm chi.Router, deps Dependencies, audit auditFunc) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": logs})
+	})
+
+	// Generic Admin Image Upload (Posters, Backdrops, Site Logo, Favicon, Article & Topic Covers)
+	adm.Post("/upload/image", func(w http.ResponseWriter, r *http.Request) {
+		if deps.Storage == nil {
+			writeError(w, http.StatusBadRequest, 40001, "对象存储未初始化")
+			return
+		}
+		if err := r.ParseMultipartForm(8 << 20); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "解析上传图片失败（单张不超过 8MB）")
+			return
+		}
+		file, hdr, err := r.FormFile("file")
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "请选择要上传的图片文件")
+			return
+		}
+		defer file.Close()
+
+		ext := strings.ToLower(filepath.Ext(hdr.Filename))
+		allowedMIME := map[string]string{
+			".jpg":  "image/jpeg",
+			".jpeg": "image/jpeg",
+			".png":  "image/png",
+			".webp": "image/webp",
+			".gif":  "image/gif",
+			".svg":  "image/svg+xml",
+			".ico":  "image/x-icon",
+		}
+		ct, ok := allowedMIME[ext]
+		if !ok {
+			writeError(w, http.StatusBadRequest, 40001, "仅支持 jpg / png / webp / gif / svg / ico 格式图片")
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, 8<<20+1))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, 40001, err.Error())
+			return
+		}
+		if len(raw) == 0 || len(raw) > 8<<20 {
+			writeError(w, http.StatusBadRequest, 40001, "图片大小需在 1B ~ 8MB 之间")
+			return
+		}
+		rnd := make([]byte, 8)
+		_, _ = rand.Read(rnd)
+		key := fmt.Sprintf("images/%s/%s%s", time.Now().Format("200601"), hex.EncodeToString(rnd), ext)
+		if err := deps.Storage.Put(r.Context(), key, bytes.NewReader(raw), ct); err != nil {
+			writeError(w, http.StatusInternalServerError, 50001, "图片保存失败: "+err.Error())
+			return
+		}
+		url := deps.Storage.PublicURL(key)
+		audit(r, "upload.image", key, fmt.Sprintf("bytes=%d", len(raw)))
+		writeJSON(w, http.StatusCreated, map[string]any{"url": url, "key": key})
 	})
 
 	// Media Upload, Transcode Jobs & Real-Time SSE Progress Stream
