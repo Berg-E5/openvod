@@ -343,10 +343,10 @@ async function runProbe() {
       <div class="toolbar-group" style="flex:1">
         <input v-model="psForm.code" placeholder="线路标识（如 ffm3u8）" required style="width:155px" />
         <input v-model="psForm.name" placeholder="展示名称（如 非凡极速）" required style="width:170px" />
-        <select v-model="psForm.source_type" style="width:205px">
-          <option value="external_m3u8">external_m3u8 (直链切片)</option>
+        <select v-model="psForm.source_type" style="width:225px">
+          <option value="external_m3u8">external_m3u8 (直链 M3U8/MP4)</option>
+          <option value="parser_iframe">parser_iframe (网页分享页/外部解析)</option>
           <option value="hosted_hls">hosted_hls (自有切片托管)</option>
-          <option value="parser_iframe">parser_iframe (外部解析)</option>
         </select>
         <input v-model="psForm.primary_parser" placeholder="主解析前缀 URL（可选）" style="flex:1;min-width:180px" />
       </div>
@@ -412,9 +412,9 @@ async function runProbe() {
         <label class="field">展示名称 <input v-model="psEdit.name" /></label>
         <label class="field">线路类型
           <select v-model="psEdit.source_type">
-            <option value="external_m3u8">external_m3u8 (直链切片)</option>
+            <option value="external_m3u8">external_m3u8 (直链 M3U8/MP4，非直链自动回退内嵌)</option>
+            <option value="parser_iframe">parser_iframe (网页分享页 / 外部解析 iframe)</option>
             <option value="hosted_hls">hosted_hls (自有切片托管)</option>
-            <option value="parser_iframe">parser_iframe (外部解析)</option>
           </select>
         </label>
         <label class="field">排序权重 <input v-model.number="psEdit.sort_order" type="number" /></label>
@@ -423,7 +423,7 @@ async function runProbe() {
       <label class="field" style="margin-top:12px">播放页温馨提示横幅 (tip)
         <input v-model="psEdit.tip" placeholder="如：无需插件极速播放，如遇卡顿请切换线路" />
       </label>
-      <label class="field" style="margin-top:12px">主解析接口前缀 URL
+      <label class="field" style="margin-top:12px">主解析接口前缀 URL（填写后自动按解析 / iframe 模式播放）
         <input v-model="psEdit.primary_parser" placeholder="https://parse.example.com/?url=" />
       </label>
       <label class="field" style="margin-top:12px">备用解析接口列表（每行一条）

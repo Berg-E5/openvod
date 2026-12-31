@@ -99,26 +99,117 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/artplayer@5/dist/artplayer.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/artplayer-plugin-danmuku@5/dist/artplayer-plugin-danmuku.js"></script>
 <script>
+  function loadScriptWithFallback(urls) {
+    return new Promise((resolve) => {
+      let idx = 0;
+      const tryNext = () => {
+        if (idx >= urls.length) return resolve(false);
+        const s = document.createElement('script');
+        s.src = urls[idx++];
+        s.async = false;
+        s.onload = () => resolve(true);
+        s.onerror = () => { s.remove(); tryNext(); };
+        document.head.appendChild(s);
+      };
+      tryNext();
+    });
+  }
+
+  let playerLibsPromise = null;
+  function ensurePlayerLibs() {
+    if (!playerLibsPromise) {
+      playerLibsPromise = (async () => {
+        if (!window.Hls) {
+          await loadScriptWithFallback([
+            'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js',
+            'https://unpkg.com/hls.js@1/dist/hls.min.js',
+            'https://cdn.staticfile.net/hls.js/1.5.17/hls.min.js',
+          ]);
+        }
+        if (!window.Artplayer) {
+          await loadScriptWithFallback([
+            'https://cdn.jsdelivr.net/npm/artplayer@5/dist/artplayer.js',
+            'https://unpkg.com/artplayer@5/dist/artplayer.js',
+          ]);
+        }
+        if (window.Artplayer && !window.artplayerPluginDanmuku) {
+          await loadScriptWithFallback([
+            'https://cdn.jsdelivr.net/npm/artplayer-plugin-danmuku@5/dist/artplayer-plugin-danmuku.js',
+            'https://unpkg.com/artplayer-plugin-danmuku@5/dist/artplayer-plugin-danmuku.js',
+          ]);
+        }
+      })();
+    }
+    return playerLibsPromise;
+  }
+
   const episodeId = {{ episode_id }};
   const episodeKey = "openvod_progress_" + episodeId;
   const failoverCandidates = {{ failover_eps_json|default:"[]"|safe }};
   let activeEpisodeId = episodeId;
   let failoverCursor = 0;
   let art = null;
+  let nativeHls = null;
 
-  function showPlayerNotice(msg) {
+  function showPlayerNotice(msg, fallbackUrl) {
     const tipBanner = document.getElementById('play-tip-banner');
     if (!tipBanner) return;
-    tipBanner.textContent = msg;
+    tipBanner.textContent = '';
+    const span = document.createElement('span');
+    span.textContent = msg;
+    tipBanner.appendChild(span);
+    if (fallbackUrl) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ghost-btn';
+      btn.style.cssText = 'margin-left:10px;padding:3px 10px;font-size:12px';
+      btn.textContent = '改用网页内嵌播放';
+      btn.onclick = () => mountIframePlayer([fallbackUrl]);
+      tipBanner.appendChild(btn);
+    }
     tipBanner.classList.remove('hidden');
   }
 
-  function tryAutoFailover(reason) {
-    if (failoverCursor >= failoverCandidates.length) return false;
+  function mountIframePlayer(parsers) {
+    if (art) { try { art.destroy(); } catch {} art = null; }
+    if (nativeHls) { try { nativeHls.destroy(); } catch {} nativeHls = null; }
+    const box = document.getElementById('openvod-player');
+    const mountFrame = (u) => {
+      box.innerHTML = '';
+      const f = document.createElement('iframe');
+      f.className = 'player-frame';
+      f.src = u;
+      f.frameBorder = '0';
+      f.referrerPolicy = 'no-referrer';
+      f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+      f.allowFullscreen = true;
+      box.appendChild(f);
+    };
+    mountFrame(parsers[0]);
+    const pBar = document.getElementById('parser-switch-bar');
+    if (parsers.length > 1) {
+      pBar.classList.remove('hidden');
+      pBar.innerHTML = '<span class="meta">解析 / 内嵌线路：</span>' + parsers.map((u, idx) =>
+        `<button type="button" class="parser-pill ${idx === 0 ? 'active' : ''}" data-idx="${idx}">${idx === 0 ? '主播放源' : '备用源 ' + idx}</button>`
+      ).join('');
+      pBar.querySelectorAll('.parser-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          pBar.querySelectorAll('.parser-pill').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          mountFrame(parsers[Number(btn.dataset.idx)]);
+        });
+      });
+    } else {
+      pBar.classList.add('hidden');
+    }
+  }
+
+  function tryAutoFailover(reason, failedUrl) {
+    if (failoverCursor >= failoverCandidates.length) {
+      showPlayerNotice(`${reason}，请尝试切换下方其他播放线路或点击报错反馈`, failedUrl);
+      return false;
+    }
     const next = failoverCandidates[failoverCursor++];
     showPlayerNotice(`${reason}，正在自动切换至备用线路【${next.source_name}】...`);
     activeEpisodeId = next.episode_id;
@@ -170,30 +261,39 @@
     }
 
     if (pb.mode === 'iframe') {
-      const box = document.getElementById('openvod-player');
       const parsers = [pb.iframe_url, ...(pb.fallback_parsers || [])].filter(Boolean);
-      const mountFrame = (u) => {
-        box.innerHTML = `<iframe class="player-frame" src="${u}" allowfullscreen></iframe>`;
-      };
-      mountFrame(parsers[0]);
-      const pBar = document.getElementById('parser-switch-bar');
-      if (parsers.length > 1) {
-        pBar.classList.remove('hidden');
-        pBar.innerHTML = '<span class="meta">解析线路：</span>' + parsers.map((u, idx) =>
-          `<button type="button" class="parser-pill ${idx === 0 ? 'active' : ''}" data-idx="${idx}">${idx === 0 ? '主解析' : '备用解析 ' + idx}</button>`
-        ).join('');
-        pBar.querySelectorAll('.parser-pill').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            pBar.querySelectorAll('.parser-pill').forEach((b) => b.classList.remove('active'));
-            btn.classList.add('active');
-            mountFrame(parsers[Number(btn.dataset.idx)]);
-          });
-        });
+      if (parsers.length) {
+        mountIframePlayer(parsers);
+      } else {
+        showPlayerNotice('当前剧集播放地址为空，请切换其他线路或提交报错反馈');
       }
       return;
     }
 
-    if (art) art.destroy();
+    await ensurePlayerLibs();
+    if (art) { try { art.destroy(); } catch {} art = null; }
+    if (nativeHls) { try { nativeHls.destroy(); } catch {} nativeHls = null; }
+
+    // Graceful native <video> fallback when external Artplayer CDN is unreachable
+    if (!window.Artplayer) {
+      const box = document.getElementById('openvod-player');
+      box.innerHTML = '<video id="ov-native-video" controls playsinline style="width:100%;height:100%;background:#000"></video>';
+      const vid = document.getElementById('ov-native-video');
+      if (pb.mode === 'mp4' || vid.canPlayType('application/vnd.apple.mpegurl')) {
+        vid.src = pb.url;
+        vid.onerror = () => tryAutoFailover('当前播放源不可用', pb.url);
+      } else if (window.Hls && Hls.isSupported()) {
+        nativeHls = new Hls();
+        nativeHls.loadSource(pb.url);
+        nativeHls.attachMedia(vid);
+        nativeHls.on(Hls.Events.ERROR, (_ev, data) => {
+          if (data && data.fatal) tryAutoFailover('当前线路流媒体加载异常', pb.url);
+        });
+      } else {
+        showPlayerNotice('当前浏览器暂不支持直连 HLS，可尝试切换网页内嵌播放', pb.url);
+      }
+      return;
+    }
 
     const plugins = [];
     if (window.artplayerPluginDanmuku) {
@@ -202,11 +302,12 @@
 
     const subtitleTracks = (pb.subtitles && pb.subtitles.tracks) || [];
     const firstSub = subtitleTracks[0];
+    const streamType = pb.mode === 'mp4' ? 'mp4' : 'm3u8';
 
     art = new Artplayer({
       container: '#openvod-player',
       url: pb.url,
-      type: 'm3u8',
+      type: streamType,
       fullscreen: true,
       fullscreenWeb: true,
       pip: true,
@@ -237,14 +338,16 @@
             });
             hls.on(Hls.Events.ERROR, (_ev, data) => {
               if (data && data.fatal) {
-                tryAutoFailover('当前线路流媒体加载异常');
+                tryAutoFailover('当前线路流媒体加载异常', url);
               }
             });
             instance.hls = hls;
             instance.on('destroy', () => hls.destroy());
           } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
             video.src = url;
-            video.onerror = () => tryAutoFailover('当前播放源不可用');
+            video.onerror = () => tryAutoFailover('当前播放源不可用', url);
+          } else {
+            showPlayerNotice('HLS 播放器脚本加载失败，可尝试改用网页内嵌播放', url);
           }
         }
       }

@@ -46,7 +46,10 @@ export function HlsPlayer({
       setTimeout(() => router.push(`/play/${nextId}`), 900);
     };
 
-    if (Hls.isSupported()) {
+    if (mode === 'mp4') {
+      video.src = streamUrl;
+      video.addEventListener('error', triggerFailover, { once: true });
+    } else if (Hls.isSupported()) {
       hls = new Hls();
       hls.loadSource(streamUrl);
       hls.attachMedia(video);
@@ -107,6 +110,8 @@ export function HlsPlayer({
         <iframe
           src={activeIframe}
           style={{ width: '100%', aspectRatio: '16 / 9', border: 'none', borderRadius: 10, background: '#000' }}
+          referrerPolicy="no-referrer"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           allowFullScreen
         />
         {allParsers.length > 1 && (

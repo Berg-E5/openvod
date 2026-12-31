@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.0.1 (2026-12-31) — 采集片源智能识别播放模式与多 CDN 容灾热修复版
+
+彻底修复部分 MacCMS 资源站非 `.m3u8` 网页分享线路（如 `ruyi` `/share/...`、`jlplayer` `/s/...`）无法播放及解析器被忽略的问题：
+
+- **采集线路类型自动识别 (`internal/modules/collector/maccms.go`)**：自动建源时根据剧集地址后缀与线路标识智能识别直链流（`.m3u8`/`.mp4` -> `external_m3u8`）与网页分享/内嵌播放器（`/share/`、`/s/`、`jlplayer` 等 -> `parser_iframe`）。
+- **播放解析兜底自愈 (`internal/modules/playback/service.go`)**：即使已有线路被配置为 `external_m3u8`，只要填写了 `primary_parser` 解析前缀或剧集地址为非 `.m3u8`/`.mp4` 的网页分享页，系统自动切换 `iframe` 播放模式（支持 `.mp4` 原生直播与直链分享页备用回退）。
+- **播放线路排序生效 (`internal/modules/catalog/service.go`)**：影片详情页严格按后台 `play_sources.sort_order ASC` 排列播放线路 Tab，方便站长优先展示无广告高速 `.m3u8` 线路。
+- **全 5 套 SSR 主题与 Next.js 播放器加固**：`play.html` 新增 `hls.js` / `Artplayer` 多 CDN 自动降级（`jsDelivr → unpkg → staticfile`）与原生 `<video>` 兜底；iframe 补齐 `referrerpolicy="no-referrer"` 与 `allow="autoplay; fullscreen"` 防止外站防盗链拦截。
+
+---
+
 ## v2.0.0 (2026-12-31) — 站长体验全面对齐苹果CMS v10 里程碑版（采集一体化 / 双模剧集 / 急救箱 / 模板热编辑 / SQLite 零锁并发）
 
 基于对苹果CMS v10 真实生产后台的深度对标与线上实测调优，从底层数据库并发、前台会员注册登录体验到后台 5 大站长高频工作流完成全面革新：
