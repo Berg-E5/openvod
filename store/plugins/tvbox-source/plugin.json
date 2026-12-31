@@ -1,12 +1,12 @@
 {
   "id": "tvbox-source",
   "name": "TVBox / 影视仓兼容源接口",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "runtime": "goja_js",
   "entry": "main.js",
   "category": "syndication",
   "author": "OpenVOD Official",
-  "description": "暴露标准 TVBox / 影视仓兼容 JSON 接口 (/ext/tvbox-source/vod)",
+  "description": "暴露 TVBox / 影视仓一键配置地址 (/ext/tvbox-source/config.json) 与标准单站 JSON 源接口 (/ext/tvbox-source/vod)",
   "hooks": [],
   "permissions": {
     "http_allowlist": [],

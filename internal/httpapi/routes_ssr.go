@@ -243,7 +243,7 @@ self.addEventListener('fetch',e=>{
 	r.HandleFunc("/ext/{pluginID}/*", func(w http.ResponseWriter, r *http.Request) {
 		pid := chi.URLParam(r, "pluginID")
 		sub := chi.URLParam(r, "*")
-		servePluginRoute(w, r, deps.Plugins, pid, sub, true)
+		servePluginRoute(w, r, deps, pid, sub, true)
 	})
 
 	// 2. Local media server with HMAC anti-hotlink protection on HLS .ts segments

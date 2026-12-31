@@ -74,8 +74,8 @@ func requestBaseURL(r *http.Request) string {
 	return scheme + "://" + host
 }
 
-func servePluginRoute(w http.ResponseWriter, r *http.Request, pm *plugin.Manager, pluginID, subPath string, isPublic bool) {
-	if pm == nil {
+func servePluginRoute(w http.ResponseWriter, r *http.Request, deps Dependencies, pluginID, subPath string, isPublic bool) {
+	if deps.Plugins == nil {
 		writeError(w, http.StatusNotFound, 40401, "plugin engine disabled")
 		return
 	}
@@ -89,11 +89,27 @@ func servePluginRoute(w http.ResponseWriter, r *http.Request, pm *plugin.Manager
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&bodyMap)
 	}
-	resp, err := pm.InvokeRoute(r.Context(), pluginID, isPublic, plugin.RouteRequest{
-		Method: r.Method,
-		Path:   "/" + strings.TrimPrefix(subPath, "/"),
-		Query:  qMap,
-		Body:   bodyMap,
+	baseURL := requestBaseURL(r)
+	siteName := "OpenVOD"
+	if deps.Config != nil && strings.TrimSpace(deps.Config.App.Name) != "" {
+		siteName = strings.TrimSpace(deps.Config.App.Name)
+	}
+	if deps.Community != nil {
+		sc := deps.Community.GetSiteConfig(r.Context(), siteName)
+		if sc.SiteName != "" {
+			siteName = sc.SiteName
+		}
+		if sc.SiteURL != "" {
+			baseURL = sc.SiteURL
+		}
+	}
+	resp, err := deps.Plugins.InvokeRoute(r.Context(), pluginID, isPublic, plugin.RouteRequest{
+		Method:   r.Method,
+		Path:     "/" + strings.TrimPrefix(subPath, "/"),
+		BaseURL:  baseURL,
+		SiteName: siteName,
+		Query:    qMap,
+		Body:     bodyMap,
 	})
 	if err != nil {
 		writeError(w, http.StatusNotFound, 40401, err.Error())

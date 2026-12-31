@@ -359,7 +359,7 @@ func mountAdminEcosystemRoutes(adm chi.Router, deps Dependencies, audit auditFun
 	adm.HandleFunc("/plugins/{id}/call/*", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		sub := chi.URLParam(r, "*")
-		servePluginRoute(w, r, deps.Plugins, id, sub, false)
+		servePluginRoute(w, r, deps, id, sub, false)
 	})
 	adm.Post("/plugins/upload", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseMultipartForm(10 << 20); err != nil {

@@ -1,5 +1,110 @@
-// OpenVOD Official Plugin: TVBox / 影视仓 / MacCMS v10 Compatible VOD API
-// Endpoint: GET /ext/tvbox-source/vod?ac=list|detail&t=<type_id>&pg=<page>&wd=<keyword>&ids=<id1,id2>&token=<optional>
+// OpenVOD Official Plugin: TVBox / 影视仓 / MacCMS v10 Compatible VOD API & One-Click Config
+// Config URL (paste directly into TVBox / 影视仓 "配置地址"): GET /ext/tvbox-source/config.json
+// Single-Site VOD API (type=1): GET /ext/tvbox-source/vod?ac=list|detail&t=<type_id>&pg=<page>&wd=<keyword>&ids=<id1,id2>&token=<optional>
+
+function checkToken(cfg, q) {
+  if (cfg.access_token && String(cfg.access_token).length > 0) {
+    if (String(q.token || "") !== String(cfg.access_token)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function renderTVBoxConfig(req) {
+  var cfg = openvod.config() || {};
+  var q = req.query || {};
+  if (!checkToken(cfg, q)) {
+    return {
+      _status: 401,
+      _body: { code: 401, msg: "invalid access token" }
+    };
+  }
+
+  var baseUrl = String(cfg.base_url || req.base_url || "").replace(/\/+$/, "");
+  var siteName = String(cfg.site_name || req.site_name || "OpenVOD 影院");
+  var apiUrl = baseUrl + "/ext/tvbox-source/vod";
+  if (cfg.access_token && String(cfg.access_token).length > 0) {
+    apiUrl += "?token=" + encodeURIComponent(String(cfg.access_token));
+  }
+
+  var cats = openvod.catalog.categories() || [];
+  var catNames = [];
+  for (var i = 0; i < cats.length; i++) {
+    if (cats[i] && cats[i].name) {
+      catNames.push(String(cats[i].name));
+    }
+  }
+
+  var siteEntry = {
+    key: "openvod_main",
+    name: siteName,
+    type: 1,
+    api: apiUrl,
+    searchable: 1,
+    quickSearch: 1,
+    filterable: 1
+  };
+  if (catNames.length > 0) {
+    siteEntry.categories = catNames;
+  }
+
+  return {
+    spider: "",
+    wallpaper: baseUrl ? (baseUrl + "/poster-fallback.svg") : "",
+    sites: [siteEntry],
+    lives: [],
+    parses: [],
+    flags: ["m3u8", "hls", "mp4", "rym3u8", "jlm3u8", "ffm3u8", "lzm3u8", "wlm3u8", "bfzym3u8"],
+    ijk: [
+      {
+        group: "软解码",
+        options: [
+          { category: 4, name: "opensles", value: "0" },
+          { category: 4, name: "overlay-format", value: "842225234" },
+          { category: 4, name: "framedrop", value: "1" },
+          { category: 4, name: "soundtouch", value: "1" },
+          { category: 4, name: "start-on-probesize", value: "1" },
+          { category: 1, name: "http-detect-range-support", value: "0" },
+          { category: 1, name: "fflags", value: "fastseek" },
+          { category: 2, name: "skip_loop_filter", value: "48" },
+          { category: 4, name: "reconnect", value: "1" },
+          { category: 4, name: "max-buffer-size", value: "5242880" },
+          { category: 4, name: "enable-accurate-seek", value: "0" },
+          { category: 4, name: "mediacodec", value: "0" },
+          { category: 4, name: "mediacodec-auto-rotate", value: "0" },
+          { category: 4, name: "mediacodec-handle-resolution-change", value: "0" },
+          { category: 4, name: "mediacodec-hevc", value: "0" },
+          { category: 1, name: "dns_cache_timeout", value: "600000000" }
+        ]
+      },
+      {
+        group: "硬解码",
+        options: [
+          { category: 4, name: "opensles", value: "0" },
+          { category: 4, name: "overlay-format", value: "842225234" },
+          { category: 4, name: "framedrop", value: "1" },
+          { category: 4, name: "soundtouch", value: "1" },
+          { category: 4, name: "start-on-probesize", value: "1" },
+          { category: 1, name: "http-detect-range-support", value: "0" },
+          { category: 1, name: "fflags", value: "fastseek" },
+          { category: 2, name: "skip_loop_filter", value: "48" },
+          { category: 4, name: "reconnect", value: "1" },
+          { category: 4, name: "max-buffer-size", value: "5242880" },
+          { category: 4, name: "enable-accurate-seek", value: "0" },
+          { category: 4, name: "mediacodec", value: "1" },
+          { category: 4, name: "mediacodec-auto-rotate", value: "1" },
+          { category: 4, name: "mediacodec-handle-resolution-change", value: "1" },
+          { category: 4, name: "mediacodec-hevc", value: "1" },
+          { category: 1, name: "dns_cache_timeout", value: "600000000" }
+        ]
+      }
+    ]
+  };
+}
+
+openvod.route("GET", "/config.json", renderTVBoxConfig);
+openvod.route("GET", "/config", renderTVBoxConfig);
 
 function buildPlayStrings(detail) {
   var lines = detail.play_lines || [];

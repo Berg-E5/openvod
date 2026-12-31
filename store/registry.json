@@ -3,13 +3,13 @@
     {
       "id": "tvbox-source",
       "name": "TVBox / 影视仓兼容源接口",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "category": "syndication",
       "author": "OpenVOD Official",
-      "description": "一键开启标准 TVBox / 影视仓 / 苹果CMS 兼容 JSON 源接口 (/ext/tvbox-source/vod)，支持分类筛选、关键词搜索、分页列表与多线路剧集详情输出，并可选配置防盗链 Access Token。",
+      "description": "一键开启 TVBox / 影视仓直填配置地址 (/ext/tvbox-source/config.json) 与 MacCMS 兼容 JSON 源接口 (/ext/tvbox-source/vod)，支持分类筛选、搜索、多线路剧集详情与防盗链 Access Token。",
       "tags": ["TVBox", "影视仓", "多端分发", "零入侵"],
       "official": true,
-      "endpoint": "/ext/tvbox-source/vod"
+      "endpoint": "/ext/tvbox-source/config.json"
     },
     {
       "id": "maccms-v10-migrator",

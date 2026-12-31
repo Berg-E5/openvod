@@ -79,6 +79,29 @@ func TestStoreInstallTVBoxAndUninstall(t *testing.T) {
 		t.Fatalf("unexpected vod_play_url: %v", item["vod_play_url"])
 	}
 
+	cfgResp, err := mgr.InvokeRoute(context.Background(), "tvbox-source", true, RouteRequest{
+		Method:   http.MethodGet,
+		Path:     "/config.json",
+		BaseURL:  "https://lumavod.com",
+		SiteName: "光影点播",
+		Query:    map[string]string{},
+	})
+	if err != nil {
+		t.Fatalf("InvokeRoute tvbox config.json failed: %v", err)
+	}
+	cfgMap, ok := cfgResp.Body.(map[string]any)
+	if !ok {
+		t.Fatalf("expected config map, got %T", cfgResp.Body)
+	}
+	sites, _ := cfgMap["sites"].([]any)
+	if len(sites) != 1 {
+		t.Fatalf("expected 1 site in tvbox config.json, got %d", len(sites))
+	}
+	site0 := sites[0].(map[string]any)
+	if site0["api"] != "https://lumavod.com/ext/tvbox-source/vod" || site0["name"] != "光影点播" {
+		t.Fatalf("unexpected tvbox config site: %+v", site0)
+	}
+
 	if err := mgr.UninstallPlugin(context.Background(), "tvbox-source"); err != nil {
 		t.Fatalf("UninstallPlugin failed: %v", err)
 	}

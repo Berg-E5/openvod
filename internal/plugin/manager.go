@@ -64,10 +64,12 @@ type HostBridges struct {
 }
 
 type RouteRequest struct {
-	Method string            `json:"method"`
-	Path   string            `json:"path"`
-	Query  map[string]string `json:"query"`
-	Body   map[string]any    `json:"body"`
+	Method   string            `json:"method"`
+	Path     string            `json:"path"`
+	BaseURL  string            `json:"base_url"`
+	SiteName string            `json:"site_name"`
+	Query    map[string]string `json:"query"`
+	Body     map[string]any    `json:"body"`
 }
 
 type RouteResponse struct {
@@ -361,10 +363,12 @@ func (m *Manager) InvokeRoute(_ context.Context, pluginID string, isPublicCall b
 		lp.vm.Interrupt("plugin route timeout")
 	})
 	resVal, err := reg.Handler(goja.Undefined(), lp.vm.ToValue(map[string]any{
-		"method": req.Method,
-		"path":   req.Path,
-		"query":  req.Query,
-		"body":   req.Body,
+		"method":    req.Method,
+		"path":      req.Path,
+		"base_url":  req.BaseURL,
+		"site_name": req.SiteName,
+		"query":     req.Query,
+		"body":      req.Body,
 	}))
 	timer.Stop()
 	lp.vm.ClearInterrupt()
