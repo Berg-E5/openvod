@@ -582,6 +582,14 @@ func mountPublicRoutes(api chi.Router, deps Dependencies, ugcRateLimit func(http
 		pub.Get("/popup", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, deps.Community.GetSitePopup(r.Context()))
 		})
+		pub.Get("/app/config", func(w http.ResponseWriter, r *http.Request) {
+			siteCfg := deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name)
+			cfg := deps.Community.GetAppConfig(r.Context(), siteCfg.SiteName)
+			if cfg.IOSDownloadURL == "" {
+				cfg.IOSDownloadURL = requestBaseURL(r) + "/app/ios.mobileconfig"
+			}
+			writeJSON(w, http.StatusOK, cfg)
+		})
 
 		// Locoy (火车头) / Python Crawler Push Ingest Endpoint (secret-protected)
 		pub.Post("/collect/push", func(w http.ResponseWriter, r *http.Request) {

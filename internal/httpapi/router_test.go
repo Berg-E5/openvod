@@ -118,8 +118,8 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 	}
 	body, _ := io.ReadAll(gz)
 	_ = gz.Close()
-	if !bytes.Contains(body, []byte(`"2.1.0"`)) {
-		t.Fatalf("expected version 2.1.0 in health body: %s", string(body))
+	if !bytes.Contains(body, []byte(`"2.2.0"`)) {
+		t.Fatalf("expected version 2.2.0 in health body: %s", string(body))
 	}
 
 	// 2. Hot public cache MISS -> HIT -> admin write auto-invalidation -> MISS
@@ -188,7 +188,7 @@ func TestRouterGzipHotCacheRBACAndBackup(t *testing.T) {
 		t.Fatalf("super_admin json backup failed %d: %s", rrBak.Code, rrBak.Body.String())
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "2.1.0" {
+	if err := json.Unmarshal(rrBak.Body.Bytes(), &parsed); err != nil || parsed["version"] != "2.2.0" {
 		t.Fatalf("invalid backup json: err=%v version=%v", err, parsed["version"])
 	}
 
@@ -387,5 +387,30 @@ func TestV2AdminFeaturesAndAuthFlow(t *testing.T) {
 	h.ServeHTTP(rrOpt, reqOpt)
 	if rrOpt.Code != http.StatusOK || !bytes.Contains(rrOpt.Body.Bytes(), []byte(`"items"`)) {
 		t.Fatalf("smart optimize failed %d: %s", rrOpt.Code, rrOpt.Body.String())
+	}
+
+	// 8. V2.2 Mobile App Config API, /app download page & iOS mobileconfig profile
+	reqAppPut := httptest.NewRequest(http.MethodPut, "/api/v1/admin/app/config", bytes.NewBufferString(`{"app_name":"LumaVOD","latest_version":"2.2.0","android_download_url":"https://lumavod.com/media/app/lumavod.apk","backup_domains":["https://lumavod.com"]}`))
+	reqAppPut.Header.Set("Authorization", authHdr)
+	reqAppPut.Header.Set("Content-Type", "application/json")
+	rrAppPut := httptest.NewRecorder()
+	h.ServeHTTP(rrAppPut, reqAppPut)
+	if rrAppPut.Code != http.StatusOK {
+		t.Fatalf("app config save failed %d: %s", rrAppPut.Code, rrAppPut.Body.String())
+	}
+	rrAppPub := httptest.NewRecorder()
+	h.ServeHTTP(rrAppPub, httptest.NewRequest(http.MethodGet, "/api/v1/public/app/config", nil))
+	if rrAppPub.Code != http.StatusOK || !bytes.Contains(rrAppPub.Body.Bytes(), []byte(`"LumaVOD"`)) {
+		t.Fatalf("public app config failed %d: %s", rrAppPub.Code, rrAppPub.Body.String())
+	}
+	rrAppPage := httptest.NewRecorder()
+	h.ServeHTTP(rrAppPage, httptest.NewRequest(http.MethodGet, "/app", nil))
+	if rrAppPage.Code != http.StatusOK || !bytes.Contains(rrAppPage.Body.Bytes(), []byte("lumavod.apk")) {
+		t.Fatalf("/app page failed %d", rrAppPage.Code)
+	}
+	rrMC := httptest.NewRecorder()
+	h.ServeHTTP(rrMC, httptest.NewRequest(http.MethodGet, "/app/ios.mobileconfig", nil))
+	if rrMC.Code != http.StatusOK || !bytes.Contains(rrMC.Body.Bytes(), []byte("com.apple.webClip.managed")) {
+		t.Fatalf("ios mobileconfig failed %d", rrMC.Code)
 	}
 }

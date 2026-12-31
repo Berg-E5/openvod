@@ -8,6 +8,7 @@ import (
 	"github.com/Berg-E5/openvod/internal/embedfs"
 	"github.com/Berg-E5/openvod/internal/infra/cache"
 	"github.com/Berg-E5/openvod/internal/modules/catalog"
+	"github.com/Berg-E5/openvod/internal/modules/community"
 	"github.com/Berg-E5/openvod/internal/modules/playback"
 	"github.com/Berg-E5/openvod/internal/modules/seo"
 	"github.com/go-chi/chi/v5"
@@ -88,6 +89,118 @@ self.addEventListener('fetch',e=>{
     e.respondWith(fetch(e.request).then(res=>{if(res.ok){const cp=res.clone();caches.open(CACHE_NAME).then(c=>c.put(e.request,cp));}return res;}).catch(()=>caches.match(e.request)));
   }
 });`))
+	})
+
+	// 1b-2. Official Mobile App Download Page (/app) & iOS WebClip Profile (/app/ios.mobileconfig)
+	r.Get("/app/ios.mobileconfig", func(w http.ResponseWriter, r *http.Request) {
+		siteCfg := deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name)
+		appCfg := deps.Community.GetAppConfig(r.Context(), siteCfg.SiteName)
+		base := requestBaseURL(r)
+		if siteCfg.SiteURL != "" {
+			base = siteCfg.SiteURL
+		}
+		xmlDoc := community.RenderIOSMobileConfig(appCfg.AppName, base)
+		w.Header().Set("Content-Type", "application/x-apple-aspen-config; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="openvod-ios-app.mobileconfig"`)
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write([]byte(xmlDoc))
+	})
+
+	r.Get("/app", func(w http.ResponseWriter, r *http.Request) {
+		siteCfg := deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name)
+		appCfg := deps.Community.GetAppConfig(r.Context(), siteCfg.SiteName)
+		base := requestBaseURL(r)
+		appName := html.EscapeString(appCfg.AppName)
+		ver := html.EscapeString(appCfg.LatestVersion)
+		notes := html.EscapeString(appCfg.ReleaseNotes)
+		androidURL := html.EscapeString(appCfg.AndroidDownloadURL)
+		iosURL := appCfg.IOSDownloadURL
+		if iosURL == "" {
+			iosURL = "/app/ios.mobileconfig"
+		}
+		iosURL = html.EscapeString(iosURL)
+		qrTarget := url.QueryEscape(base + "/app")
+
+		androidBtn := `<span class="btn disabled">Android APK 即将上线（请在后台配置下载地址）</span>`
+		if appCfg.AndroidDownloadURL != "" {
+			androidBtn = fmt.Sprintf(`<a class="btn primary" href="%s"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.523 15.341a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5m-11.046 0a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5m11.405-6.02 1.997-3.46a.416.416 0 0 0-.152-.567.416.416 0 0 0-.568.152L17.136 8.95C15.616 8.257 13.86 7.87 12 7.87s-3.616.387-5.136 1.08L4.841 5.446a.416.416 0 0 0-.568-.152.416.416 0 0 0-.152.567l1.997 3.46C3.428 10.785 1.622 13.48 1.5 16.65h21c-.122-3.17-1.928-5.865-4.618-7.329"/></svg>下载 Android 原生版 (v%s APK)</a>`, androidURL, ver)
+		}
+
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>%s 官方原生 App 下载</title>
+  <link rel="icon" type="image/svg+xml" href="/pwa-icon.svg" />
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(circle at 20%% 10%%,#1e1b4b 0%%,#090a10 55%%,#05060b 100%%);color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:24px}
+    .wrap{max-width:920px;width:100%%;background:rgba(17,19,32,.86);border:1px solid rgba(148,163,184,.18);border-radius:24px;padding:36px;backdrop-filter:blur(16px);box-shadow:0 24px 64px rgba(0,0,0,.55)}
+    .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px;flex-wrap:wrap;gap:12px}
+    .brand{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:800;color:#fff;text-decoration:none}
+    .ver{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(225,29,72,.18);color:#fda4af;border:1px solid rgba(225,29,72,.35)}
+    .grid{display:grid;grid-template-columns:1.35fr .85fr;gap:32px;align-items:center}
+    h1{margin:0 0 12px;font-size:32px;line-height:1.25}
+    .sub{margin:0 0 22px;color:#cbd5e1;font-size:15px;line-height:1.65}
+    .feats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 26px;padding:0;list-style:none}
+    .feats li{background:rgba(30,41,59,.5);border:1px solid rgba(148,163,184,.14);border-radius:12px;padding:10px 12px;font-size:13px;color:#e2e8f0}
+    .btns{display:flex;flex-wrap:wrap;gap:12px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 22px;border-radius:12px;font-size:15px;font-weight:700;text-decoration:none;transition:transform .15s,opacity .15s}
+    .btn:hover{transform:translateY(-1px)}
+    .btn.primary{background:linear-gradient(135deg,#e11d48,#f43f5e);color:#fff;box-shadow:0 10px 26px rgba(225,29,72,.35)}
+    .btn.secondary{background:rgba(255,255,255,.08);color:#f8fafc;border:1px solid rgba(148,163,184,.28)}
+    .btn.disabled{background:rgba(100,116,139,.25);color:#94a3b8;cursor:not-allowed}
+    .qr-box{text-align:center;background:rgba(15,23,42,.75);border:1px solid rgba(148,163,184,.18);border-radius:18px;padding:24px}
+    .qr-box img{width:184px;height:184px;border-radius:12px;background:#fff;padding:10px;display:block;margin:0 auto 12px}
+    .qr-box p{margin:0;font-size:13px;color:#94a3b8}
+    .ios-guide{margin-top:24px;padding:16px 18px;border-radius:14px;background:rgba(37,99,235,.1);border:1px solid rgba(59,130,246,.28);font-size:13px;color:#cbd5e1;line-height:1.7}
+    .ios-guide strong{color:#93c5fd}
+    .back{color:#94a3b8;text-decoration:none;font-size:13px}
+    .back:hover{color:#fff}
+    @media(max-width:760px){.grid{grid-template-columns:1fr}.wrap{padding:24px}h1{font-size:25px}.feats{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="top">
+      <a class="brand" href="/">
+        <img src="/pwa-icon.svg" width="32" height="32" alt="" />
+        <span>%s</span>
+        <span class="ver">v%s</span>
+      </a>
+      <a class="back" href="/">← 返回网页影院</a>
+    </div>
+    <div class="grid">
+      <div>
+        <h1>原生影院 App，极速丝滑观影</h1>
+        <p class="sub">%s</p>
+        <ul class="feats">
+          <li>原生 ExoPlayer / AVPlayer 硬件解码</li>
+          <li>滑屏手势调进度、音量与长按 2 倍速</li>
+          <li>实时弹幕、多线路 10 秒超时无感切源</li>
+          <li>自动同步续播进度、收藏与防失联域名</li>
+        </ul>
+        <div class="btns">
+          %s
+          <a class="btn secondary" href="%s">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94.99-3.08-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.86-1 2.97 1.07.08 2.16-.54 2.83-1.34"/></svg>
+            iOS 免签极速版安装
+          </a>
+        </div>
+      </div>
+      <div class="qr-box">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&margin=4&data=%s" alt="手机扫码下载 App" />
+        <p>手机微信 / 浏览器扫码直达下载页</p>
+      </div>
+    </div>
+    <div class="ios-guide">
+      <strong>iPhone / iPad 安装说明（免费永不掉签）：</strong>使用 Safari 点击「iOS 免签极速版安装」下载描述文件 → 打开手机 <b>设置 → 通用 → VPN 与设备管理</b> → 点击已下载的描述文件完成安装，桌面即出现全屏原生体验图标。
+    </div>
+  </main>
+</body>
+</html>`, appName, appName, ver, notes, androidBtn, iosURL, qrTarget)
 	})
 
 	// 1c. Industrial SEO Routes (robots.txt + sharded Sitemaps)

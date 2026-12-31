@@ -180,6 +180,23 @@ func mountAdminEditorialAndOpsRoutes(adm chi.Router, deps Dependencies, audit au
 		audit(r, "site.config.update", cfg.SiteName, cfg.SiteURL)
 		writeJSON(w, http.StatusOK, deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name))
 	})
+	adm.Get("/app/config", func(w http.ResponseWriter, r *http.Request) {
+		siteCfg := deps.Community.GetSiteConfig(r.Context(), deps.Config.App.Name)
+		writeJSON(w, http.StatusOK, deps.Community.GetAppConfig(r.Context(), siteCfg.SiteName))
+	})
+	adm.With(deps.Identity.RequireSuperAdmin).Put("/app/config", func(w http.ResponseWriter, r *http.Request) {
+		var cfg community.AppClientConfig
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			writeError(w, http.StatusBadRequest, 40001, "invalid json")
+			return
+		}
+		if err := deps.Community.SaveAppConfig(r.Context(), cfg); err != nil {
+			writeError(w, http.StatusInternalServerError, 50001, err.Error())
+			return
+		}
+		audit(r, "app.config.update", cfg.AppName, cfg.LatestVersion)
+		writeJSON(w, http.StatusOK, deps.Community.GetAppConfig(r.Context(), deps.Config.App.Name))
+	})
 	adm.With(deps.Identity.RequireSuperAdmin).Post("/ops/data-replace", func(w http.ResponseWriter, r *http.Request) {
 		var req catalog.DataReplaceRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -493,7 +510,7 @@ func mountAdminEditorialAndOpsRoutes(adm chi.Router, deps Dependencies, audit au
 			_, _ = w.Write(raw)
 			return
 		}
-		raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "2.1.0")
+		raw, err := database.ExportJSONBackup(r.Context(), deps.DB, "2.2.0")
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, 50001, err.Error())
 			return
